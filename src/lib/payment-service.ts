@@ -1,10 +1,11 @@
 // خدمة مشتركة لمصادقة الطلبات والتحقق من الدفعات وتسجيلها
 
 import type { Pool } from "pg";
-import { getServerConfig, PHASE1_PURPOSE } from "./config";
+import { getServerConfig, JOB_PURPOSE, PHASE1_PURPOSE } from "./config";
 import { recordPayment, recordPaymentEvent, upsertUser } from "./db";
 import {
   verifyPhase1Payment,
+  verifyU2aPayment,
   type PiPaymentDto,
 } from "./payment-logic";
 import { fetchPiMe, fetchPiPayment, PiApiError } from "./pi-server";
@@ -51,14 +52,64 @@ export async function loadVerifiedPayment(
   return payment;
 }
 
+// جلب دفع مهمة حوسبة والتحقق منه مقابل سعرها ومعرفها والطالب
+export async function loadVerifiedJobPayment(
+  paymentId: string,
+  expected: { jobId: string; amount: number; userUid: string },
+): Promise<PiPaymentDto> {
+  const config = getServerConfig();
+  if (!config.piApiKey) throw new PiApiError(503, "server_not_configured");
+  const payment = await fetchPiPayment(config.piApiKey, paymentId);
+  const verification = verifyU2aPayment(payment, {
+    paymentId,
+    amount: expected.amount,
+    purpose: JOB_PURPOSE,
+    jobId: expected.jobId,
+    userUid: expected.userUid,
+  });
+  if (!verification.ok) {
+    if (verification.reason === "payment_cancelled") return payment;
+    throw new PiApiError(422, verification.reason);
+  }
+  return payment;
+}
+
+// تحقق من دفع ناقص أيًا كان غرضه: اختبار مرحلة أولى أو مهمة حوسبة
+export async function loadVerifiedAnyPayment(
+  db: Pool,
+  paymentId: string,
+): Promise<{ payment: PiPaymentDto; purpose: string; jobId: string | null }> {
+  const config = getServerConfig();
+  if (!config.piApiKey) throw new PiApiError(503, "server_not_configured");
+  const payment = await fetchPiPayment(config.piApiKey, paymentId);
+  if (payment.metadata?.purpose === JOB_PURPOSE) {
+    const jobId = payment.metadata?.jobId;
+    if (typeof jobId !== "string") throw new PiApiError(422, "job_mismatch");
+    const job = await db.query<{ price: string; requester_uid: string }>(
+      `select price, requester_uid from jobs where id = $1`,
+      [jobId],
+    );
+    if (job.rows.length === 0) throw new PiApiError(422, "job_not_found");
+    const verified = await loadVerifiedJobPayment(paymentId, {
+      jobId,
+      amount: Number(job.rows[0].price),
+      userUid: job.rows[0].requester_uid,
+    });
+    return { payment: verified, purpose: JOB_PURPOSE, jobId };
+  }
+  const verified = await loadVerifiedPayment(paymentId);
+  return { payment: verified, purpose: PHASE1_PURPOSE, jobId: null };
+}
+
 // حفظ الدفع وحدثه في قاعدة البيانات وإرجاع حالته المحلية
 export async function persistPayment(
   db: Pool,
   payment: PiPaymentDto,
   eventType: string,
+  purpose: string = PHASE1_PURPOSE,
 ): Promise<string> {
   await upsertUser(db, payment.user_uid, null);
-  const status = await recordPayment(db, payment, PHASE1_PURPOSE);
+  const status = await recordPayment(db, payment, purpose);
   await recordPaymentEvent(db, payment.identifier, eventType, {
     status,
     txid: payment.transaction?.txid ?? null,
