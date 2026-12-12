@@ -23,6 +23,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <head>
         {/* تحميل Pi SDK الرسمي مبكرًا كما توصي وثائق Pi حتى يتصل بجسر Pi Browser */}
         <Script src="https://sdk.minepi.com/pi-sdk.js" strategy="beforeInteractive" />
+        {/* تهيئة فورية عند تحميل الصفحة كما توصي وثائق Pi */}
+        <Script id="pi-init" strategy="beforeInteractive">
+          {`if (window.Pi) { window.Pi.init({ version: "2.0", sandbox: ${process.env.NEXT_PUBLIC_PI_SANDBOX === "true"} }); }`}
+        </Script>
       </head>
       <body>{children}</body>
     </html>
