@@ -1,6 +1,7 @@
 // إعدادات الخادم والعميل للمرحلة الأولى، وتُقرأ الأسرار من البيئة فقط
 
 export const PHASE1_PURPOSE = "linko_phase1_test_payment";
+export const JOB_PURPOSE = "linko_job_payment";
 
 // تحويل قيمة منطقية من متغيرات البيئة مع قيمة افتراضية آمنة
 export function parseBooleanEnv(
@@ -32,6 +33,12 @@ export interface ServerConfig {
   piValidationKey: string | null;
   phase1Amount: number | null;
   sandbox: boolean;
+  // سعر مهمة الحوسبة الواحدة بـ Pi من البيئة مع افتراضي اختباري
+  jobPrice: number;
+  // الحد الأدنى لتجميع مستحقات العامل قبل دفع A2U
+  payoutMin: number;
+  // بذرة محفظة التطبيق السرية لدفع A2U، من البيئة فقط ولا تُكشف أبدًا
+  appWalletSeed: string | null;
 }
 
 // قراءة إعدادات الخادم دون كشف أي سر للعميل
@@ -44,6 +51,9 @@ export function getServerConfig(
     piValidationKey: env.PI_VALIDATION_KEY?.trim() || null,
     phase1Amount: parsePhase1Amount(env.PI_PHASE1_AMOUNT),
     sandbox: parseBooleanEnv(env.NEXT_PUBLIC_PI_SANDBOX, true),
+    jobPrice: env.PI_JOB_PRICE ? (parsePhase1Amount(env.PI_JOB_PRICE) ?? 0.1) : 0.1,
+    payoutMin: env.PI_PAYOUT_MIN ? (parsePhase1Amount(env.PI_PAYOUT_MIN) ?? 0.01) : 0.01,
+    appWalletSeed: env.PI_APP_WALLET_SEED?.trim() || null,
   };
 }
 
