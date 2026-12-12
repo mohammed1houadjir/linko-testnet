@@ -17,6 +17,7 @@ const securityHeaders = [
       "img-src 'self' data:",
       "font-src 'self'",
       "connect-src 'self' https://api.minepi.com https://sdk.minepi.com https://*.pinet.com",
+      "frame-src https://*.minepi.com https://*.pinet.com",
       "frame-ancestors 'self' https://sandbox.minepi.com https://*.minepi.com https://*.pinet.com",
       "base-uri 'self'",
       "form-action 'self'",
