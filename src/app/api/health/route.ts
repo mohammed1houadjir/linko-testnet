@@ -28,7 +28,7 @@ export async function GET() {
   }
   const ok = missing.length === 0 && database === "connected";
   return NextResponse.json(
-    { ok, phase: 1, sandbox: config.sandbox, database, missing },
+    { ok, phase: 2, sandbox: config.sandbox, database, missing },
     { status: ok ? 200 : 503 },
   );
 }
