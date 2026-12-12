@@ -45,11 +45,12 @@ export function enforceRateLimit(
 // قراءة جسم JSON بحجم محدود والتحقق أنه كائن
 export async function readJsonBody(
   request: Request,
+  maxBytes: number = MAX_BODY_BYTES,
 ): Promise<Record<string, unknown> | null> {
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return null;
+  if (Number.isFinite(declared) && declared > maxBytes) return null;
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) return null;
+  if (text.length > maxBytes) return null;
   try {
     const parsed: unknown = JSON.parse(text);
     return isRecord(parsed) ? parsed : null;
