@@ -149,3 +149,18 @@ button:focus-visible {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* عناصر المرحلة الثانية: تبويبات وبطاقات إحصاء ونماذج */
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 16px 0; }
+.tab { min-height: 44px; border: 1px solid rgba(255,255,255,.2); border-radius: 12px; background: rgba(255,255,255,.06); color: #fff; font-weight: 700; }
+.tab.active { background: linear-gradient(135deg, #7c3aed, #2563eb); }
+.statsGrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.statCard { display: grid; gap: 4px; padding: 14px; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; background: rgba(2,6,23,.42); }
+.statCard strong { font-size: 1.4rem; }
+.statCard span { color: #aebbd0; font-size: .9rem; }
+.panel { display: grid; gap: 12px; }
+.panel label { display: grid; gap: 6px; font-weight: 700; }
+.panel select, .panel textarea, .panel input { font: inherit; padding: 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.2); background: rgba(2,6,23,.55); color: #fff; }
+.jobList { display: grid; gap: 10px; padding: 0; list-style: none; }
+.jobList li { padding: 12px; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; overflow-wrap: anywhere; }
+.jobList pre { white-space: pre-wrap; font-size: .8rem; }
