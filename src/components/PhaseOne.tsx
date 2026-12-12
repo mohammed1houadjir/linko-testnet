@@ -156,7 +156,14 @@ export default function PhaseOne() {
       setUsername(user?.username ?? auth.user.username);
     } catch (caught) {
       accessTokenRef.current = null;
-      setError(caught instanceof Error ? caught.message : "auth_failed");
+      // عرض تفاصيل الخطأ كاملة للتشخيص بدل رسالة عامة
+      const detail =
+        caught instanceof Error
+          ? caught.message
+          : typeof caught === "object" && caught !== null
+            ? JSON.stringify(caught)
+            : String(caught);
+      setError(detail || "auth_failed");
     } finally {
       setBusy(null);
     }
