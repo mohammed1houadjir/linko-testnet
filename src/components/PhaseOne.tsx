@@ -107,10 +107,7 @@ export default function PhaseOne() {
       attempts += 1;
       if (window.Pi) {
         window.clearInterval(timer);
-        if (!sdkInitializedRef.current) {
-          sdkInitializedRef.current = true;
-          window.Pi.init({ version: "2.0", sandbox: config.sandbox });
-        }
+        sdkInitializedRef.current = true;
         setSdkReady(true);
       } else if (attempts >= 50) {
         window.clearInterval(timer);
