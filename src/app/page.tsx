@@ -1,6 +1,6 @@
-import PhaseOne from "@/components/PhaseOne";
+import LinkoApp from "@/components/LinkoApp";
 
-// الصفحة الرئيسية للمرحلة الأولى فقط
+// الصفحة الرئيسية: شبكة حوسبة linko كاملة داخل Pi Browser
 export default function HomePage() {
-  return <PhaseOne />;
+  return <LinkoApp />;
 }
