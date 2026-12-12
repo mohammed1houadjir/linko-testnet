@@ -72,6 +72,7 @@ export default function PhaseOne() {
   const [error, setError] = useState<string | null>(null);
   // رمز الوصول يبقى في الذاكرة فقط ولا يُحفظ في أي تخزين متصفح
   const accessTokenRef = useRef<string | null>(null);
+  const sdkInitializedRef = useRef(false);
 
   // تبديل اتجاه الصفحة ولغتها مع المبدل
   useEffect(() => {
@@ -106,7 +107,10 @@ export default function PhaseOne() {
       attempts += 1;
       if (window.Pi) {
         window.clearInterval(timer);
-        window.Pi.init({ version: "2.0", sandbox: config.sandbox });
+        if (!sdkInitializedRef.current) {
+          sdkInitializedRef.current = true;
+          window.Pi.init({ version: "2.0", sandbox: config.sandbox });
+        }
         setSdkReady(true);
       } else if (attempts >= 50) {
         window.clearInterval(timer);
@@ -142,12 +146,9 @@ export default function PhaseOne() {
     setError(null);
     setMessage(null);
     try {
-      const auth = await window.Pi.authenticate(
-        ["username", "payments"],
-        (payment) => {
-          void handleIncompletePayment(payment);
-        },
-      );
+      const auth = await window.Pi.authenticate(["username"], (payment) => {
+        void handleIncompletePayment(payment);
+      });
       accessTokenRef.current = auth.accessToken;
       const result = await postJson("/api/auth/verify", {
         accessToken: auth.accessToken,
@@ -170,12 +171,24 @@ export default function PhaseOne() {
   }
 
   // بدء دفع U2A بمبلغ الخادم وربط كل رد نداء بنقطة الخادم المناسبة
-  function pay() {
+  async function pay() {
     if (!window.Pi || !config || !accessTokenRef.current) return;
-    const accessToken = accessTokenRef.current;
     setBusy("pay");
     setError(null);
     setMessage(null);
+    // طلب صلاحية الدفع عند الدفع فقط كما توصي وثائق Pi
+    let accessToken = accessTokenRef.current;
+    try {
+      const auth = await window.Pi.authenticate(["payments"], (payment) => {
+        void handleIncompletePayment(payment);
+      });
+      accessToken = auth.accessToken;
+      accessTokenRef.current = accessToken;
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "payments_auth_failed");
+      setBusy(null);
+      return;
+    }
     setPaymentState("created");
     window.Pi.createPayment(
       {
