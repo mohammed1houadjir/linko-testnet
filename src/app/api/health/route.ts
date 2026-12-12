@@ -16,8 +16,14 @@ export async function GET() {
     try {
       await pool.query("select 1");
       database = "connected";
-    } catch {
+    } catch (error) {
       database = "error";
+      // تسجيل رمز الخطأ فقط للتشخيص دون كشف أي قيم سرية
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? String((error as { code?: unknown }).code)
+          : "unknown";
+      console.error("health database check failed:", code);
     }
   }
   const ok = missing.length === 0 && database === "connected";
