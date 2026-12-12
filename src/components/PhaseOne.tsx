@@ -98,22 +98,22 @@ export default function PhaseOne() {
     };
   }, []);
 
-  // تحميل Pi SDK الرسمي وتهيئته بوضع sandbox من إعدادات الخادم
+  // تهيئة Pi SDK المحمّل مبكرًا في رأس الصفحة مرة واحدة عند التحميل
   useEffect(() => {
     if (!config) return;
-    const script = document.createElement("script");
-    script.src = "https://sdk.minepi.com/pi-sdk.js";
-    script.async = true;
-    script.onload = () => {
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts += 1;
       if (window.Pi) {
+        window.clearInterval(timer);
         window.Pi.init({ version: "2.0", sandbox: config.sandbox });
         setSdkReady(true);
-      } else {
+      } else if (attempts >= 50) {
+        window.clearInterval(timer);
         setSdkFailed(true);
       }
-    };
-    script.onerror = () => setSdkFailed(true);
-    document.head.appendChild(script);
+    }, 100);
+    return () => window.clearInterval(timer);
   }, [config]);
 
   // تسوية دفع ناقص سابق عبر الخادم دون رمز وصول
