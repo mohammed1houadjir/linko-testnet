@@ -10,7 +10,7 @@ import {
   requireConfigured,
 } from "@/lib/http";
 import {
-  loadVerifiedPayment,
+  loadVerifiedAnyPayment,
   persistPayment,
   piErrorMessage,
   piErrorStatus,
@@ -38,13 +38,13 @@ export async function POST(request: Request) {
   if (!db || !apiKey) return errorResponse(503, "server_not_configured");
   try {
     // لا رمز وصول بعد في هذه المرحلة، فيُتحقق من الدفع نفسه عبر Platform API
-    let payment = await loadVerifiedPayment(body.paymentId);
+    let { payment, purpose, jobId } = await loadVerifiedAnyPayment(db, body.paymentId);
     if (payment.status?.developer_completed) {
-      const status = await persistPayment(db, payment, "incomplete_already_completed");
+      const status = await persistPayment(db, payment, "incomplete_already_completed", purpose);
       return NextResponse.json({ ok: true, paymentId: payment.identifier, status });
     }
     if (payment.status?.cancelled || payment.status?.user_cancelled) {
-      const status = await persistPayment(db, payment, "incomplete_cancelled");
+      const status = await persistPayment(db, payment, "incomplete_cancelled", purpose);
       return NextResponse.json({ ok: true, paymentId: payment.identifier, status });
     }
     const txid = payment.transaction?.txid ?? (body.txid as string | undefined);
@@ -53,13 +53,20 @@ export async function POST(request: Request) {
     }
     if (txid) {
       await completePiPayment(apiKey, body.paymentId, txid);
-      payment = await loadVerifiedPayment(body.paymentId);
-      const status = await persistPayment(db, payment, "incomplete_completed");
+      ({ payment, purpose, jobId } = await loadVerifiedAnyPayment(db, body.paymentId));
+      const status = await persistPayment(db, payment, "incomplete_completed", purpose);
+      if (jobId) {
+        await db.query(
+          `update jobs set status = 'running', payment_id = $2, updated_at = now()
+           where id = $1 and status = 'pending_payment'`,
+          [jobId, body.paymentId],
+        );
+      }
       return NextResponse.json({ ok: true, paymentId: payment.identifier, status, txid });
     }
     await cancelPiPayment(apiKey, body.paymentId);
-    payment = await loadVerifiedPayment(body.paymentId);
-    const status = await persistPayment(db, payment, "incomplete_cancelled_by_server");
+    ({ payment, purpose, jobId } = await loadVerifiedAnyPayment(db, body.paymentId));
+    const status = await persistPayment(db, payment, "incomplete_cancelled_by_server", purpose);
     return NextResponse.json({ ok: true, paymentId: payment.identifier, status });
   } catch (error) {
     return errorResponse(piErrorStatus(error), piErrorMessage(error));
