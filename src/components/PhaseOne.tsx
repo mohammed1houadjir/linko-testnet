@@ -143,9 +143,14 @@ export default function PhaseOne() {
     setError(null);
     setMessage(null);
     try {
-      const auth = await window.Pi.authenticate(["username"], (payment) => {
-        void handleIncompletePayment(payment);
-      });
+      // انتظار اكتمال تهيئة SDK قبل المصادقة كما في تطبيق pispace العامل
+      await (window as unknown as { __piInit?: Promise<void> }).__piInit;
+      const auth = await window.Pi.authenticate(
+        ["username", "payments", "wallet_address"],
+        (payment) => {
+          void handleIncompletePayment(payment);
+        },
+      );
       accessTokenRef.current = auth.accessToken;
       const result = await postJson("/api/auth/verify", {
         accessToken: auth.accessToken,
