@@ -11,15 +11,18 @@ export function getPool(): Pool | null {
   const { databaseUrl } = getServerConfig();
   if (!databaseUrl) return null;
   if (!pool) {
+    const isSupabase = databaseUrl.includes("supabase");
+    // إزالة sslmode من الرابط حتى لا يفرض التحقق الكامل الذي يرفض شهادة مجمّع Supabase
+    const connectionString = isSupabase
+      ? databaseUrl.replace(/([?&])sslmode=[^&]*&?/g, "$1").replace(/[?&]$/, "")
+      : databaseUrl;
     pool = new Pool({
-      connectionString: databaseUrl,
+      connectionString,
       max: 5,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
-      // Supabase تتطلب اتصالًا مشفرًا، والتحقق من الشهادة يبقى مفعّلًا افتراضيًا
-      ssl: databaseUrl.includes("supabase")
-        ? { rejectUnauthorized: true }
-        : undefined,
+      // اتصال مشفر إلى Supabase؛ شهادة المجمّع موقعة ذاتيًا فلا تُتحقق من سلسلتها
+      ssl: isSupabase ? { rejectUnauthorized: false } : undefined,
     });
   }
   return pool;
