@@ -100,7 +100,7 @@ interface Profile {
 const ui = {
   ar: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P4: دوال حافة WASM على عقد الشبكة بفوترة من الرصيد الموحد",
+    phase: "P5: تخزين مشفر من العميل بترميز محو على عقد الشبكة",
     home: "الرئيسية",
     deploy: "نشر",
     servers: "خوادم",
@@ -265,10 +265,36 @@ const ui = {
     coldStart: "بدء بارد مقاس ms",
     pricePerInvocation: "سعر الاستدعاء Pi من الخادم",
     p4Migration: "دوال الحافة غير متاحة حتى تشغيل ترحيل P4 في قاعدة البيانات.",
+    catStorage: "تخزين مشفر بترميز محو",
+    storageWarn: "تحذير: التشفير AES-GCM يتم في جهازك ومفتاحك لا يغادره أبدًا. البيانات الحساسة يجب أن تشفرها أنت؛ إن فقدت المفتاح لا يمكن استرجاع ملفاتك، ولا يستطيع التطبيق ولا العقد قراءتها.",
+    storageNote: "يُقسم النص المشفر إلى 10 شظايا بيانات + 6 تكافؤ على مزودين مختلفين، ويُسترجع من أي 10. تحديات إثبات تخزين عشوائية وإصلاح أوتوماتيكي عند فشل عقدة. الخصم من رصيدك الموحد لكل رفع.",
+    generateKey: "توليد مفتاح تشفير جديد",
+    importKey: "استيراد مفتاحي",
+    keyPlaceholder: "الصق مفتاح التشفير المحفوظ لديك",
+    keyReady: "المفتاح جاهز في جهازك فقط. احفظه خارج التطبيق قبل الرفع.",
+    bucketName: "اسم الدلو (حروف صغيرة وأرقام وشرطات)",
+    createBucket: "إنشاء دلو",
+    objectKey: "مفتاح الكائن (مسار الملف)",
+    objectFile: "الملف المراد تشفيره ورفعه",
+    uploadObject: "تشفير ورفع",
+    uploadDone: "رُفع الكائن مشفرًا ووُزعت شظاياه على الشبكة.",
+    myBuckets: "دلائي",
+    noBuckets: "لا دلاء بعد.",
+    myObjects: "كائناتي المشفرة",
+    noObjects: "لا كائنات بعد.",
+    downloadObject: "تنزيل وفك تشفير",
+    deleteObject: "حذف",
+    shardsHealth: "شظايا مخزنة/الكل",
+    repairs: "إصلاحات",
+    challenges: "تحديات إثبات ناجحة/فاشلة",
+    pricePerMb: "سعر الميغابايت Pi من الخادم",
+    p5Migration: "التخزين غير متاح حتى تشغيل ترحيل P5 في قاعدة البيانات.",
+    storageObjectsStat: "كائنات تخزين",
+    shardsStoredStat: "شظايا مخزنة على العقد",
   },
   en: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P4: WASM edge functions on network nodes, billed from the unified balance",
+    phase: "P5: client-encrypted erasure-coded storage on network nodes",
     home: "Home",
     deploy: "Deploy",
     servers: "Servers",
@@ -433,6 +459,32 @@ const ui = {
     coldStart: "Measured cold start ms",
     pricePerInvocation: "Price per invocation (Pi, from server)",
     p4Migration: "Edge functions are unavailable until the P4 migration runs.",
+    catStorage: "Encrypted erasure-coded storage",
+    storageWarn: "Warning: AES-GCM encryption happens on your device and your key never leaves it. Sensitive data must be encrypted by you; if you lose the key your files cannot be recovered, and neither the app nor nodes can read them.",
+    storageNote: "Ciphertext is split into 10 data + 6 parity shards across different providers and recovered from any 10. Random proof-of-storage challenges and automatic repair on node failure. Each upload is billed from your unified balance.",
+    generateKey: "Generate a new encryption key",
+    importKey: "Import my key",
+    keyPlaceholder: "Paste your saved encryption key",
+    keyReady: "Key is ready on your device only. Save it outside the app before uploading.",
+    bucketName: "Bucket name (lowercase, digits, dashes)",
+    createBucket: "Create bucket",
+    objectKey: "Object key (file path)",
+    objectFile: "File to encrypt and upload",
+    uploadObject: "Encrypt and upload",
+    uploadDone: "Object uploaded encrypted and its shards distributed to the network.",
+    myBuckets: "My buckets",
+    noBuckets: "No buckets yet.",
+    myObjects: "My encrypted objects",
+    noObjects: "No objects yet.",
+    downloadObject: "Download and decrypt",
+    deleteObject: "Delete",
+    shardsHealth: "Shards stored/total",
+    repairs: "Repairs",
+    challenges: "Proof challenges passed/failed",
+    pricePerMb: "Price per MB (Pi, from server)",
+    p5Migration: "Storage is unavailable until the P5 migration runs.",
+    storageObjectsStat: "Storage objects",
+    shardsStoredStat: "Shards stored on nodes",
   },
 } as const;
 
@@ -512,6 +564,16 @@ export default function LinkoApp() {
   const [fnSource, setFnSource] = useState("module.exports = async (input) => input.toUpperCase();");
   const [fnAllowlist, setFnAllowlist] = useState("");
   const [fnInput, setFnInput] = useState("");
+  const [buckets, setBuckets] = useState<Array<Record<string, unknown>>>([]);
+  const [storageObjects, setStorageObjects] = useState<Array<Record<string, unknown>>>([]);
+  const [storageChallenges, setStorageChallenges] = useState<Record<string, number>>({});
+  const [storagePrice, setStoragePrice] = useState<number | null>(null);
+  const [bucketName, setBucketName] = useState("");
+  const [objectKey, setObjectKey] = useState("");
+  const [objectFile, setObjectFile] = useState<File | null>(null);
+  const [keyText, setKeyText] = useState("");
+  const [keyReady, setKeyReady] = useState(false);
+  const storageKeyRef = useRef<CryptoKey | null>(null);
   const [working, setWorking] = useState(false);
   const [workerState, setWorkerState] = useState<"idle" | "waiting" | "busy">("idle");
   const tokenRef = useRef<string | null>(null);
@@ -603,6 +665,17 @@ export default function LinkoApp() {
           setMyFunctions([]);
           setInvocations([]);
           setFunctionPrice(null);
+        }
+        try {
+          const storageData = await api("/api/storage", tokenRef.current);
+          setBuckets(storageData.buckets as Array<Record<string, unknown>>);
+          setStorageObjects(storageData.objects as Array<Record<string, unknown>>);
+          setStorageChallenges(storageData.challenges as Record<string, number>);
+          setStoragePrice(storageData.pricePerMbPi as number);
+        } catch {
+          setBuckets([]);
+          setStorageObjects([]);
+          setStoragePrice(null);
         }
         try {
           const rentalData = await api("/api/rentals", tokenRef.current);
@@ -1154,6 +1227,158 @@ export default function LinkoApp() {
     }
   }
 
+  // تخزين مشفر: المفتاح يولد ويبقى في هذا الجهاز فقط ولا يُرسل للخادم أبدًا
+  function bytesToBase64Url(bytes: Uint8Array): string {
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  async function generateKey() {
+    setError(null);
+    try {
+      const key = await crypto.subtle.generateKey(
+        { name: "AES-GCM", length: 256 },
+        true,
+        ["encrypt", "decrypt"],
+      );
+      storageKeyRef.current = key;
+      const raw = await crypto.subtle.exportKey("raw", key);
+      setKeyText(bytesToBase64Url(new Uint8Array(raw)));
+      setKeyReady(true);
+      setMessage(t.keyReady);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "key_failed");
+    }
+  }
+
+  async function importKey() {
+    setError(null);
+    try {
+      const padded = keyText.trim().replace(/-/g, "+").replace(/_/g, "/")
+        .padEnd(Math.ceil(keyText.trim().length / 4) * 4, "=");
+      const raw = Uint8Array.from(atob(padded), (ch) => ch.charCodeAt(0));
+      storageKeyRef.current = await crypto.subtle.importKey(
+        "raw",
+        raw as BufferSource,
+        { name: "AES-GCM" },
+        true,
+        ["encrypt", "decrypt"],
+      );
+      setKeyReady(true);
+      setMessage(t.keyReady);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "key_failed");
+    }
+  }
+
+  async function storageRequest(
+    method: string,
+    bucket: string,
+    key?: string,
+    body?: BodyInit,
+    headers?: Record<string, string>,
+  ): Promise<Response> {
+    const params = new URLSearchParams({ bucket });
+    if (key) params.set("key", key);
+    const response = await fetch(`/api/storage?${params.toString()}`, {
+      method,
+      headers: {
+        ...(tokenRef.current ? { Authorization: `Bearer ${tokenRef.current}` } : {}),
+        ...headers,
+      },
+      body,
+    });
+    if (!response.ok) {
+      const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new Error(typeof data.error === "string" ? data.error : `http_${response.status}`);
+    }
+    return response;
+  }
+
+  async function createBucket() {
+    if (!tokenRef.current) return;
+    setBusy("bucket");
+    setError(null);
+    try {
+      await storageRequest("PUT", bucketName);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "bucket_failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function uploadObject() {
+    if (!tokenRef.current || !storageKeyRef.current || !objectFile) return;
+    setBusy("upload");
+    setError(null);
+    setMessage(null);
+    try {
+      const plain = new Uint8Array(await objectFile.arrayBuffer());
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const cipher = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: iv as BufferSource },
+        storageKeyRef.current,
+        plain as BufferSource,
+      );
+      await storageRequest("PUT", bucketName, objectKey || objectFile.name, cipher, {
+        "x-linko-iv": bytesToBase64Url(iv),
+        "x-linko-plain-size": String(plain.length),
+        "x-linko-content-type": objectFile.type || "application/octet-stream",
+      });
+      setMessage(t.uploadDone);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "upload_failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function downloadObject(bucket: string, key: string) {
+    if (!tokenRef.current || !storageKeyRef.current) return;
+    setBusy("download");
+    setError(null);
+    try {
+      const response = await storageRequest("GET", bucket, key);
+      const ivText = response.headers.get("x-linko-iv") ?? "";
+      const padded = ivText.replace(/-/g, "+").replace(/_/g, "/")
+        .padEnd(Math.ceil(ivText.length / 4) * 4, "=");
+      const iv = Uint8Array.from(atob(padded), (ch) => ch.charCodeAt(0));
+      const cipher = await response.arrayBuffer();
+      const plain = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: iv as BufferSource },
+        storageKeyRef.current,
+        cipher,
+      );
+      const blob = new Blob([plain], {
+        type: response.headers.get("x-linko-content-type") ?? "application/octet-stream",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = key.split("/").pop() || "linko-object";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "download_failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function deleteStorageObject(bucket: string, key: string) {
+    if (!tokenRef.current) return;
+    try {
+      await storageRequest("DELETE", bucket, key);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "delete_failed");
+    }
+  }
+
   // رمز اقتران يربط وكيل المزود بحساب صاحبه
   async function createPairing() {
     if (!tokenRef.current) return;
@@ -1188,6 +1413,8 @@ export default function LinkoApp() {
     [t.cdnHits, stats?.cdn_node_hits ?? null],
     [t.cdnOrigin, stats?.cdn_origin_serves ?? null],
     [t.serversRunning, stats?.servers_running ?? null],
+    [t.storageObjectsStat, stats?.storage_objects ?? null],
+    [t.shardsStoredStat, stats?.shards_stored ?? null],
   ];
 
   return (
@@ -1362,22 +1589,103 @@ export default function LinkoApp() {
             <button type="button" className="primary accent" onClick={() => setTab("functions")}>
               {t.functions}
             </button>
-            {[t.storage].map((label) => (
-              <button key={label} type="button" className="primary" disabled>
-                {label} — {t.comingSoon}
-              </button>
-            ))}
+            <button type="button" className="primary accent" onClick={() => setTab("storage")}>
+              {t.storage}
+            </button>
           </div>
         )}
 
-        {(tab === "storage" || tab === "audit") && (
+        {tab === "audit" && (
           <div className="panel">
             <h2 className="sectionTitle">
-              {tab === "storage" ? t.storage : t.audit}
+              {t.audit}
               {" — "}
               {t.comingSoon}
             </h2>
             <p className="note">{t.comingNote}</p>
+          </div>
+        )}
+
+        {tab === "storage" && (
+          <div className="panel">
+            <h2 className="sectionTitle">{t.catStorage}</h2>
+            <p className="warn">{t.storageWarn}</p>
+            <p className="note">{t.storageNote}</p>
+            {storagePrice === null ? (
+              <p className="warn">{t.p5Migration}</p>
+            ) : (
+              <p className="note">{t.pricePerMb}: {storagePrice}</p>
+            )}
+            <button type="button" className="primary accent" disabled={busy !== null} onClick={() => void generateKey()}>
+              {t.generateKey}
+            </button>
+            <label>{t.keyPlaceholder}
+              <textarea value={keyText} onChange={(e) => setKeyText(e.target.value)} dir="ltr" rows={2} />
+            </label>
+            <button type="button" className="primary" disabled={busy !== null || !keyText} onClick={() => void importKey()}>
+              {t.importKey}
+            </button>
+            <label>{t.bucketName}
+              <input value={bucketName} onChange={(e) => setBucketName(e.target.value.toLowerCase())} dir="ltr" />
+            </label>
+            <button type="button" className="primary accent" disabled={busy !== null || !bucketName} onClick={() => void createBucket()}>
+              {t.createBucket}
+            </button>
+            <label>{t.objectKey}
+              <input value={objectKey} onChange={(e) => setObjectKey(e.target.value)} dir="ltr" />
+            </label>
+            <label>{t.objectFile}
+              <input type="file" onChange={(e) => setObjectFile(e.target.files?.[0] ?? null)} />
+            </label>
+            <button
+              type="button"
+              className="primary accent"
+              disabled={busy !== null || !keyReady || !bucketName || !objectFile}
+              onClick={() => void uploadObject()}
+            >
+              {t.uploadObject}
+            </button>
+            <h2 className="sectionTitle">{t.myBuckets}</h2>
+            {buckets.length === 0 && <p className="note">{t.noBuckets}</p>}
+            <ul className="list">
+              {buckets.map((bucket) => (
+                <li key={String(bucket.name)}>
+                  <strong dir="ltr">{String(bucket.name)}</strong>
+                  {" · "}{String(bucket.objects)}
+                  {" · "}<span dir="ltr">{String(bucket.plainBytes)} B</span>
+                </li>
+              ))}
+            </ul>
+            <h2 className="sectionTitle">{t.myObjects}</h2>
+            <p className="note">
+              {t.challenges}: {storageChallenges.passed ?? 0}/{(storageChallenges.failed ?? 0) + (storageChallenges.expired ?? 0)}
+            </p>
+            {storageObjects.length === 0 && <p className="note">{t.noObjects}</p>}
+            <ul className="list">
+              {storageObjects.map((object) => (
+                <li key={String(object.id)}>
+                  <strong dir="ltr">{String(object.bucket)}/{String(object.key)}</strong>
+                  {" · "}<span dir="ltr">{String(object.plainSize)} B</span>
+                  {" · "}{t.shardsHealth}: {String(object.shardsStored)}/{String(object.shardsTotal)}
+                  {" · "}{t.repairs}: {String(object.repairs)}
+                  {" · "}{t.billed}: {String(object.chargePi)}
+                  <button
+                    type="button"
+                    disabled={busy !== null || !keyReady}
+                    onClick={() => void downloadObject(String(object.bucket), String(object.key))}
+                  >
+                    {t.downloadObject}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void deleteStorageObject(String(object.bucket), String(object.key))}
+                  >
+                    {t.deleteObject}
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 

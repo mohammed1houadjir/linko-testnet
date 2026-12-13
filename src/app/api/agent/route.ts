@@ -13,6 +13,7 @@ import {
 import type { SignedEnvelope } from "@/lib/p2-logic";
 import { agentServerReport, agentServerTasks } from "@/lib/p3-service";
 import { agentFunctionResult, agentFunctionTasks } from "@/lib/p4-service";
+import { agentStorageResult, agentStorageTasks } from "@/lib/p5-service";
 import { isRecord } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +47,8 @@ export async function POST(request: Request) {
       server_report: agentServerReport,
       function_tasks: agentFunctionTasks,
       function_result: agentFunctionResult,
+      storage_tasks: agentStorageTasks,
+      storage_result: agentStorageResult,
     } as const;
     const handler = handlers[envelope.action as keyof typeof handlers];
     if (!handler) return errorResponse(400, "invalid_agent_action");

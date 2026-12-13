@@ -15,6 +15,7 @@ import {
 import { p2Stats } from "./p2-service";
 import { p3Stats } from "./p3-service";
 import { p4Stats } from "./p4-service";
+import { p5Stats } from "./p5-service";
 
 export const LEASE_SECONDS = 180;
 
@@ -517,6 +518,7 @@ export async function networkStats(db: Pool) {
     const p2 = await p2Stats(db).catch(() => null);
     const p3 = await p3Stats(db).catch(() => null);
     const p4 = await p4Stats(db).catch(() => null);
+    const p5 = await p5Stats(db).catch(() => null);
     return {
       ...base,
       providers_online: 0,
@@ -539,6 +541,16 @@ export async function networkStats(db: Pool) {
       functions_billed_pi: 0,
       avg_cold_start_ms: 0,
       ...(p4 ?? {}),
+      buckets_total: 0,
+      storage_objects: 0,
+      storage_plain_bytes: 0,
+      shards_stored: 0,
+      shards_total: 0,
+      shard_repairs: 0,
+      challenges_passed: 0,
+      challenges_failed: 0,
+      storage_billed_pi: 0,
+      ...(p5 ?? {}),
     };
   } catch (error) {
     await client.query("rollback");

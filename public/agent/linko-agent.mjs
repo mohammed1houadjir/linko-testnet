@@ -11,8 +11,9 @@ import { Worker } from "node:worker_threads";
 
 const COORDINATOR = (process.env.LINKO_COORDINATOR || "https://linko-testnet.vercel.app").replace(/\/$/, "");
 const DATA_DIR = process.env.LINKO_DATA_DIR || join(process.cwd(), ".linko-agent");
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 mkdirSync(join(DATA_DIR, "cache"), { recursive: true });
+mkdirSync(join(DATA_DIR, "shards"), { recursive: true });
 
 // هوية دائمة: زوج مفاتيح يُولد مرة ويُحفظ محليًا فقط
 const keyPath = join(DATA_DIR, "identity.json");
@@ -95,7 +96,7 @@ async function announce() {
     label: process.env.LINKO_LABEL || hostname(),
     region: process.env.LINKO_REGION || null,
     version: VERSION,
-    runtimes: (await hasDocker()) ? ["cdn-cache", "micro-jobs", "containers", "wasm-functions"] : ["cdn-cache", "micro-jobs", "wasm-functions"],
+    runtimes: (await hasDocker()) ? ["cdn-cache", "micro-jobs", "containers", "wasm-functions", "storage"] : ["cdn-cache", "micro-jobs", "wasm-functions", "storage"],
     specs: specs(),
     load: { load1: loadavg()[0], ramFreeMb: Math.round(freemem() / 1048576) },
     uptimeSeconds: Math.floor(uptime()),
@@ -440,6 +441,37 @@ async function functionTasks() {
   }
 }
 
+// تخزين مشفر: حفظ شظايا ترميز المحو على القرص وإجابة تحديات إثبات التخزين
+// الشظايا نص مشفر بمفتاح العميل؛ الوكيل لا يرى النص الصريح أبدًا
+async function storageTasks() {
+  const { storageTasks: tasks, challenges } = await send("storage_tasks", {});
+  for (const task of tasks ?? []) {
+    const data = Buffer.from(task.data, "base64");
+    const hash = createHash("sha256").update(data).digest("hex");
+    if (hash !== task.hash) {
+      console.error(`[linko-agent] shard hash mismatch, refusing ${task.shardId}`);
+      continue;
+    }
+    writeFileSync(join(DATA_DIR, "shards", task.shardId), data);
+    await send("storage_result", { kind: "stored", shardId: task.shardId, hash });
+    console.log(`[linko-agent] stored shard ${task.shardIndex} (${data.length} bytes)`);
+  }
+  for (const challenge of challenges ?? []) {
+    let proof = null;
+    try {
+      const data = readFileSync(join(DATA_DIR, "shards", challenge.shardId));
+      const slice = data.subarray(challenge.offset, challenge.offset + challenge.length);
+      proof = createHash("sha256")
+        .update(Buffer.from(challenge.nonce, "hex"))
+        .update(slice)
+        .digest("hex");
+    } catch {
+      proof = null;
+    }
+    await send("storage_result", { kind: "challenge", challengeId: challenge.challengeId, proof });
+  }
+}
+
 async function loop() {
   await announce();
   await benchmark().catch((error) => console.error("[linko-agent]", error.message));
@@ -450,6 +482,8 @@ async function loop() {
   setInterval(() => serverTasks().catch((e) => console.error("[linko-agent]", e.message)), 30_000);
   await functionTasks().catch((error) => console.error("[linko-agent]", error.message));
   setInterval(() => functionTasks().catch((e) => console.error("[linko-agent]", e.message)), 5_000);
+  await storageTasks().catch((error) => console.error("[linko-agent]", error.message));
+  setInterval(() => storageTasks().catch((e) => console.error("[linko-agent]", e.message)), 10_000);
   // إعادة قياس كل 24 ساعة
   setInterval(() => benchmark().catch((e) => console.error("[linko-agent]", e.message)), 24 * 3600_000);
 }
