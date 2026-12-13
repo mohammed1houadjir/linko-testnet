@@ -223,7 +223,7 @@ export async function submitResult(
   assignmentId: string,
   result: Record<string, unknown>,
   resultHash: string,
-): Promise<{ status: string } | { error: string }> {
+): Promise<{ status: string; winners?: string[] } | { error: string }> {
   const client = await db.connect();
   try {
     await client.query("begin");
@@ -345,7 +345,10 @@ export async function submitResult(
       await maybeFinishJob(client, jobId);
     }
     await client.query("commit");
-    return { status: decision.state };
+    return {
+      status: decision.state,
+      winners: decision.state === "accepted" ? decision.winners : [],
+    };
   } catch (error) {
     await client.query("rollback");
     throw error;
