@@ -77,7 +77,13 @@ const ui = {
     earned: "مجموع ما كسبته Pi",
     done: "قطع موثقة لي",
     payout: "طلب صرف المستحقات A2U",
-    payoutNote: "الصرف الفعلي يحتاج بذرة محفظة التطبيق في متغيرات الخادم، وإلا تبقى المستحقات معلقة بصدق.",
+    payoutNote: "كل شيء أوتوماتيكي: المصادقة والعقدة والصرف عند بلوغ الحد الأدنى، دون أي أزرار.",
+    autoAuth: "جارٍ المصادقة أوتوماتيكيًا…",
+    autoNode: "العقدة تعمل أوتوماتيكيًا وتنتظر قطع عمل من الشبكة.",
+    payoutDone: "تم صرف مستحقاتك أوتوماتيكيًا إلى محفظتك.",
+    payoutPending: "مستحقاتك محفوظة وستُصرف أوتوماتيكيًا عند بلوغ الحد الأدنى.",
+    payoutBelowMin: "لا مستحقات قابلة للصرف بعد؛ الصرف أوتوماتيكي عند بلوغ الحد الأدنى.",
+    jobCreated: "أُنشئت المهمة ودُفعت، وستنفذها العقد المتاحة أوتوماتيكيًا.",
     error: "حدث خطأ",
     price: "سعر المهمة",
     result: "النتيجة",
@@ -119,7 +125,13 @@ const ui = {
     earned: "Total earned Pi",
     done: "My verified chunks",
     payout: "Request A2U payout",
-    payoutNote: "Real payout needs the app wallet seed in server environment variables; otherwise earnings stay honestly pending.",
+    payoutNote: "Everything is automatic: authentication, node work, and payout at the minimum, with no buttons needed.",
+    autoAuth: "Authenticating automatically…",
+    autoNode: "Your node runs automatically and waits for work chunks.",
+    payoutDone: "Your earnings were paid automatically to your wallet.",
+    payoutPending: "Your earnings are saved and will be paid automatically at the minimum.",
+    payoutBelowMin: "No payable earnings yet; payout is automatic at the minimum.",
+    jobCreated: "Job created and paid; available nodes will execute it automatically.",
     error: "Error",
     price: "Job price",
     result: "Result",
@@ -174,6 +186,8 @@ export default function LinkoApp() {
   const [workerState, setWorkerState] = useState<"idle" | "waiting" | "busy">("idle");
   const tokenRef = useRef<string | null>(null);
   const workingRef = useRef(false);
+  const autoAuthRef = useRef(false);
+  const autoNodeRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -239,7 +253,7 @@ export default function LinkoApp() {
     }
   }, []);
 
-  async function authenticate() {
+  const authenticate = useCallback(async () => {
     if (!window.Pi) return;
     setBusy("auth");
     setError(null);
@@ -261,7 +275,15 @@ export default function LinkoApp() {
     } finally {
       setBusy(null);
     }
-  }
+  }, [handleIncomplete, refresh]);
+
+  // مصادقة أوتوماتيكية فور فتح التطبيق داخل Pi Browser
+  useEffect(() => {
+    if (sdkReady && inPiBrowser === true && !username && !autoAuthRef.current) {
+      autoAuthRef.current = true;
+      void authenticate();
+    }
+  }, [sdkReady, inPiBrowser, username, authenticate]);
 
   // إنشاء مهمة ثم دفع U2A مرتبط بها عبر Pi
   async function createAndPay() {
@@ -299,7 +321,7 @@ export default function LinkoApp() {
               txid,
             })
               .then(() => {
-                setMessage(jobId);
+                setMessage(ui[language].jobCreated);
                 setBusy(null);
                 void refresh();
               })
@@ -351,14 +373,8 @@ export default function LinkoApp() {
     setWorkerState("idle");
   }, [refresh]);
 
-  async function toggleWorker() {
-    if (working) {
-      workingRef.current = false;
-      setWorking(false);
-      return;
-    }
-    if (!tokenRef.current) return;
-    setError(null);
+  const startWorker = useCallback(async () => {
+    if (!tokenRef.current || workingRef.current) return;
     try {
       await api("/api/worker", tokenRef.current, {
         action: "register",
@@ -370,6 +386,24 @@ export default function LinkoApp() {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "register_failed");
     }
+  }, [workerLoop]);
+
+  // العقدة تبدأ أوتوماتيكيًا بعد المصادقة؛ الإيقاف اختياري فقط
+  useEffect(() => {
+    if (username && !autoNodeRef.current) {
+      autoNodeRef.current = true;
+      void startWorker();
+    }
+  }, [username, startWorker]);
+
+  async function toggleWorker() {
+    if (working) {
+      workingRef.current = false;
+      setWorking(false);
+      return;
+    }
+    setError(null);
+    await startWorker();
   }
 
   async function payout() {
@@ -378,7 +412,14 @@ export default function LinkoApp() {
     setError(null);
     try {
       const outcome = await api("/api/payout", tokenRef.current, {});
-      setMessage(JSON.stringify(outcome.payout));
+      const payout = outcome.payout as { status?: string } | undefined;
+      setMessage(
+        payout?.status === "completed"
+          ? t.payoutDone
+          : payout?.status === "below_minimum"
+            ? t.payoutBelowMin
+            : t.payoutPending,
+      );
       await refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "payout_failed");
@@ -440,7 +481,7 @@ export default function LinkoApp() {
               disabled={!sdkReady || inPiBrowser !== true || busy !== null}
               onClick={() => void authenticate()}
             >
-              {busy === "auth" ? t.authenticating : t.authenticate}
+              {busy === "auth" ? t.autoAuth : t.authenticate}
             </button>
           )}
           {message && <p dir="ltr">{message}</p>}
@@ -555,6 +596,7 @@ export default function LinkoApp() {
 
         {tab === "worker" && (
           <div className="panel">
+            <p>{t.autoNode}</p>
             <p>
               {workerState === "busy"
                 ? t.workerBusy
