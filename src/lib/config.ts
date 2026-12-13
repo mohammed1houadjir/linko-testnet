@@ -3,6 +3,8 @@
 export const PHASE1_PURPOSE = "linko_phase1_test_payment";
 export const JOB_PURPOSE = "linko_job_payment";
 export const RENTAL_PURPOSE = "linko_rental_payment";
+// غرض شحن الرصيد المدفوع مسبقًا الموحد في المرحلة P1
+export const TOPUP_PURPOSE = "linko_balance_topup";
 
 // تحويل قيمة منطقية من متغيرات البيئة مع قيمة افتراضية آمنة
 export function parseBooleanEnv(
@@ -40,6 +42,9 @@ export interface ServerConfig {
   payoutMin: number;
   // بذرة محفظة التطبيق السرية لدفع A2U، من البيئة فقط ولا تُكشف أبدًا
   appWalletSeed: string | null;
+  // حدود شحن الرصيد الموحد التي يفرضها الخادم على مبلغ يختاره المستخدم
+  topupMin: number;
+  topupMax: number;
 }
 
 // قراءة إعدادات الخادم دون كشف أي سر للعميل
@@ -55,6 +60,8 @@ export function getServerConfig(
     jobPrice: env.PI_JOB_PRICE ? (parsePhase1Amount(env.PI_JOB_PRICE) ?? 0.1) : 0.1,
     payoutMin: env.PI_PAYOUT_MIN ? (parsePhase1Amount(env.PI_PAYOUT_MIN) ?? 0.01) : 0.01,
     appWalletSeed: env.PI_APP_WALLET_SEED?.trim() || null,
+    topupMin: env.PI_TOPUP_MIN ? (parsePhase1Amount(env.PI_TOPUP_MIN) ?? 0.01) : 0.01,
+    topupMax: env.PI_TOPUP_MAX ? (parsePhase1Amount(env.PI_TOPUP_MAX) ?? 100) : 100,
   };
 }
 

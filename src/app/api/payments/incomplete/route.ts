@@ -1,7 +1,8 @@
 // معالجة دفع ناقص يصل أثناء المصادقة قبل توفر رمز الوصول
 
 import { NextResponse } from "next/server";
-import { getServerConfig } from "@/lib/config";
+import { creditTopup, isBalanceMissing } from "@/lib/balance-service";
+import { getServerConfig, TOPUP_PURPOSE } from "@/lib/config";
 import { getPool } from "@/lib/db";
 import {
   enforceRateLimit,
@@ -34,14 +35,43 @@ export async function POST(request: Request) {
   if (body.txid !== undefined && body.txid !== null && !isValidTxid(body.txid)) {
     return errorResponse(400, "invalid_txid");
   }
+  const paymentId = body.paymentId;
   const db = getPool();
   const apiKey = getServerConfig().piApiKey;
   if (!db || !apiKey) return errorResponse(503, "server_not_configured");
+  // آثار إكمال دفع مسوّى: قيد شحن مرة واحدة، تشغيل مهمة، تفعيل كراء
+  const settleEffects = async (
+    settled: Awaited<ReturnType<typeof loadVerifiedAnyPayment>>,
+  ) => {
+    if (settled.purpose === TOPUP_PURPOSE) {
+      try {
+        await creditTopup(db, {
+          piUid: settled.payment.user_uid,
+          amount: settled.payment.amount,
+          paymentId: settled.payment.identifier,
+        });
+      } catch (error) {
+        // قبل ترحيل P1 يبقى القيد معلقًا لتسوية لاحقة بعد الترحيل
+        if (!isBalanceMissing(error)) throw error;
+      }
+    }
+    if (settled.jobId) {
+      await db.query(
+        `update jobs set status = 'running', payment_id = $2, updated_at = now()
+         where id = $1 and status = 'pending_payment'`,
+        [settled.jobId, paymentId],
+      );
+    }
+    if (settled.rentalId) {
+      await activateRental(db, settled.rentalId, paymentId);
+    }
+  };
   try {
     // لا رمز وصول بعد في هذه المرحلة، فيُتحقق من الدفع نفسه عبر Platform API
     let { payment, purpose, jobId, rentalId } = await loadVerifiedAnyPayment(db, body.paymentId);
     if (payment.status?.developer_completed) {
       const status = await persistPayment(db, payment, "incomplete_already_completed", purpose);
+      await settleEffects({ payment, purpose, jobId, rentalId });
       return NextResponse.json({ ok: true, paymentId: payment.identifier, status });
     }
     if (payment.status?.cancelled || payment.status?.user_cancelled) {
@@ -56,16 +86,7 @@ export async function POST(request: Request) {
       await completePiPayment(apiKey, body.paymentId, txid);
       ({ payment, purpose, jobId, rentalId } = await loadVerifiedAnyPayment(db, body.paymentId));
       const status = await persistPayment(db, payment, "incomplete_completed", purpose);
-      if (jobId) {
-        await db.query(
-          `update jobs set status = 'running', payment_id = $2, updated_at = now()
-           where id = $1 and status = 'pending_payment'`,
-          [jobId, body.paymentId],
-        );
-      }
-      if (rentalId) {
-        await activateRental(db, rentalId, body.paymentId);
-      }
+      await settleEffects({ payment, purpose, jobId, rentalId });
       return NextResponse.json({ ok: true, paymentId: payment.identifier, status, txid });
     }
     await cancelPiPayment(apiKey, body.paymentId);

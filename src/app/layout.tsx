@@ -5,9 +5,9 @@ import "./globals.css";
 
 // بيانات وصف التطبيق كما حددها صاحب المشروع
 export const metadata: Metadata = {
-  title: "linko — Decentralized AI Compute Mesh",
+  title: "linko — Decentralized Cloud, All in One",
   description:
-    "linko is a decentralized compute routing network on Pi Network that eliminates AI and cloud bottlenecks by splitting heavy workloads across a distributed mesh of verified worker nodes with instant Pi settlement.",
+    "Servers, functions, sites, storage and compute on community nodes. Pay in Pi. Fully automated.",
 };
 
 export const viewport: Viewport = {

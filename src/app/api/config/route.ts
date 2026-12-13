@@ -5,6 +5,7 @@ import {
   getServerConfig,
   missingRequiredConfig,
   PHASE1_PURPOSE,
+  TOPUP_PURPOSE,
 } from "@/lib/config";
 import { errorResponse } from "@/lib/http";
 
@@ -20,6 +21,10 @@ export async function GET() {
     ok: true,
     appName: "linko",
     phase: 3,
+    unifiedPhase: "P1",
+    topupPurpose: TOPUP_PURPOSE,
+    topupMin: config.topupMin,
+    topupMax: config.topupMax,
     sandbox: config.sandbox,
     amount: config.phase1Amount,
     purpose: PHASE1_PURPOSE,

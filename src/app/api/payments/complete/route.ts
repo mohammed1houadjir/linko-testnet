@@ -1,7 +1,8 @@
 // إكمال دفع U2A بعد تحقق الخادم من الدفع والمعاملة
 
 import { NextResponse } from "next/server";
-import { getServerConfig } from "@/lib/config";
+import { creditTopup, isBalanceMissing } from "@/lib/balance-service";
+import { getServerConfig, TOPUP_PURPOSE } from "@/lib/config";
 import { getPool } from "@/lib/db";
 import {
   enforceRateLimit,
@@ -11,7 +12,7 @@ import {
 } from "@/lib/http";
 import {
   authenticateRequest,
-  loadVerifiedPayment,
+  loadVerifiedAnyPayment,
   persistPayment,
   piErrorMessage,
   piErrorStatus,
@@ -36,21 +37,39 @@ export async function POST(request: Request) {
   if (!db || !apiKey) return errorResponse(503, "server_not_configured");
   try {
     const user = await authenticateRequest(request, db);
-    let payment = await loadVerifiedPayment(body.paymentId, user.uid);
+    let { payment, purpose } = await loadVerifiedAnyPayment(db, body.paymentId, user.uid);
     const platformTxid = payment.transaction?.txid;
     if (platformTxid && platformTxid !== body.txid) {
       return errorResponse(422, "txid_mismatch");
     }
     if (!payment.status?.developer_completed) {
       await completePiPayment(apiKey, body.paymentId, body.txid);
-      payment = await loadVerifiedPayment(body.paymentId, user.uid);
+      ({ payment, purpose } = await loadVerifiedAnyPayment(db, body.paymentId, user.uid));
     }
-    const status = await persistPayment(db, payment, "completed");
+    const status = await persistPayment(db, payment, "completed", purpose);
+    let balance: number | null = null;
+    if (purpose === TOPUP_PURPOSE) {
+      // قيد الشحن مرة واحدة فقط مهما تكرر نداء الإكمال
+      try {
+        const credited = await creditTopup(db, {
+          piUid: payment.user_uid,
+          amount: payment.amount,
+          paymentId: payment.identifier,
+        });
+        balance = credited.balance;
+      } catch (error) {
+        if (isBalanceMissing(error)) {
+          return errorResponse(503, "balance_migration_required");
+        }
+        throw error;
+      }
+    }
     return NextResponse.json({
       ok: true,
       paymentId: payment.identifier,
       status,
       txid: payment.transaction?.txid ?? body.txid,
+      balance,
     });
   } catch (error) {
     return errorResponse(piErrorStatus(error), piErrorMessage(error));

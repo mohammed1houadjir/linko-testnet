@@ -69,6 +69,24 @@ interface Rental {
   worker_username: string | null;
 }
 
+interface BalanceSummary {
+  balance: number | null;
+  migrationRequired: boolean;
+  ledger: Array<{
+    id: string;
+    kind: string;
+    amount: number;
+    balanceAfter: number | null;
+    paymentId: string | null;
+    createdAt: string;
+  }>;
+  spendToday: number;
+  runningServices: number;
+  topupPurpose: string;
+  topupMin: number;
+  topupMax: number;
+}
+
 interface Profile {
   username: string | null;
   reputation: number;
@@ -81,8 +99,35 @@ interface Profile {
 // نصوص الواجهة بالعربية افتراضيًا مع إنجليزية
 const ui = {
   ar: {
-    subtitle: "Decentralized AI Compute Mesh",
-    phase: "المرحلة 3: كراء سيرفرات لامركزيًا بعقد حقيقية ودفع محجوز بـ Pi",
+    subtitle: "Decentralized Cloud, All in One",
+    phase: "P1: سحابة لامركزية واحدة — رصيد موحد وحساب واحد ولوحة واحدة",
+    home: "الرئيسية",
+    deploy: "نشر",
+    servers: "خوادم",
+    functions: "دوال",
+    sites: "مواقع",
+    storage: "تخزين",
+    compute: "حوسبة",
+    provider: "مزود",
+    audit: "تدقيق",
+    comingSoon: "قادمة في مرحلة لاحقة",
+    comingNote: "هذه الخدمة غير مبنية بعد، ولا تعرض أي أرقام حتى تعمل فعليًا على عقد الشبكة.",
+    unifiedBalance: "رصيدي الموحد Pi",
+    topup: "شحن الرصيد بـ Pi",
+    topupAmount: "مبلغ الشحن Pi",
+    topupLimits: "الحدود من الخادم",
+    topupDone: "شُحن رصيدك وقُيد في قاعدة البيانات.",
+    balanceMigration: "الرصيد غير متاح حتى تشغيل ترحيل P1 في قاعدة البيانات.",
+    spendToday: "إنفاق اليوم Pi",
+    runningServices: "خدمات جارية",
+    alerts: "تنبيهات",
+    noAlerts: "لا تنبيهات. كل شيء يعمل.",
+    alertPending: "لديك مستحقات معلقة ستُصرف أوتوماتيكيًا عند بلوغ الحد الأدنى.",
+    alertNoNodes: "لا عقد متاحة الآن على الشبكة.",
+    alertBalanceMigration: "ترحيل الرصيد P1 لم يُشغّل بعد في قاعدة البيانات.",
+    ledger: "سجل حركات الرصيد",
+    noLedger: "لا حركات بعد. الفراغ هنا حقيقي من قاعدة البيانات.",
+    deployNote: "اختر خدمة عاملة الآن: خوادم بالكراء أو حوسبة موزعة. البقية قادمة في مراحل لاحقة.",
     outside: "افتح التطبيق داخل Pi Browser للمصادقة والدفع والعمل.",
     authenticate: "المصادقة عبر Pi",
     authenticating: "جارٍ المصادقة…",
@@ -157,8 +202,35 @@ const ui = {
     mySpecs: "مواصفات عقدتي الحقيقية",
   },
   en: {
-    subtitle: "Decentralized AI Compute Mesh",
-    phase: "Phase 3: decentralized server rental with real nodes and escrowed Pi payment",
+    subtitle: "Decentralized Cloud, All in One",
+    phase: "P1: one decentralized cloud — one balance, one account, one dashboard",
+    home: "Home",
+    deploy: "Deploy",
+    servers: "Servers",
+    functions: "Functions",
+    sites: "Sites",
+    storage: "Storage",
+    compute: "Compute",
+    provider: "Provider",
+    audit: "Audit",
+    comingSoon: "Coming in a later phase",
+    comingNote: "This service is not built yet and shows no numbers until it really runs on network nodes.",
+    unifiedBalance: "My unified balance (Pi)",
+    topup: "Top up balance with Pi",
+    topupAmount: "Top-up amount (Pi)",
+    topupLimits: "Server limits",
+    topupDone: "Your balance was topped up and recorded in the database.",
+    balanceMigration: "Balance is unavailable until the P1 migration runs in the database.",
+    spendToday: "Spend today (Pi)",
+    runningServices: "Running services",
+    alerts: "Alerts",
+    noAlerts: "No alerts. Everything works.",
+    alertPending: "You have pending earnings that will be paid automatically at the minimum.",
+    alertNoNodes: "No nodes are available on the network right now.",
+    alertBalanceMigration: "The P1 balance migration has not run in the database yet.",
+    ledger: "Balance ledger",
+    noLedger: "No movements yet. This empty state is real database data.",
+    deployNote: "Pick a service that works now: rental servers or distributed compute. The rest come in later phases.",
     outside: "Open the app inside Pi Browser to authenticate, pay, and work.",
     authenticate: "Authenticate with Pi",
     authenticating: "Authenticating…",
@@ -258,7 +330,10 @@ async function api(
 export default function LinkoApp() {
   const [language, setLanguage] = useState<Language>("ar");
   const t = ui[language];
-  const [tab, setTab] = useState<"network" | "requester" | "worker" | "rental">("network");
+  const [tab, setTab] = useState<
+    | "home" | "deploy" | "servers" | "functions" | "sites"
+    | "storage" | "compute" | "provider" | "network" | "audit"
+  >("home");
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const inPiBrowser = useSyncExternalStore<boolean | null>(
     () => () => undefined,
@@ -282,6 +357,8 @@ export default function LinkoApp() {
   const [rentals, setRentals] = useState<Rental[]>([]);
   const [rentalDuration, setRentalDuration] = useState(15);
   const [mySpecs, setMySpecs] = useState<Record<string, unknown> | null>(null);
+  const [balanceInfo, setBalanceInfo] = useState<BalanceSummary | null>(null);
+  const [topupAmount, setTopupAmount] = useState(0.1);
   const [working, setWorking] = useState(false);
   const [workerState, setWorkerState] = useState<"idle" | "waiting" | "busy">("idle");
   const tokenRef = useRef<string | null>(null);
@@ -327,6 +404,12 @@ export default function LinkoApp() {
         setJobs(jobsData.jobs as Job[]);
         setProfile(me.profile as Profile);
         setJobPrice(me.jobPrice as number);
+        try {
+          const balanceData = await api("/api/balance", tokenRef.current);
+          setBalanceInfo(balanceData as unknown as BalanceSummary);
+        } catch {
+          setBalanceInfo(null);
+        }
         try {
           const rentalData = await api("/api/rentals", tokenRef.current);
           setAvailableNodes(rentalData.availableNodes as AvailableNode[]);
@@ -628,6 +711,49 @@ export default function LinkoApp() {
     }
   }
 
+  // شحن الرصيد الموحد بدفع U2A حقيقي؛ الخادم يفرض الحدود ويقيد مرة واحدة
+  function topup() {
+    if (!window.Pi || !tokenRef.current || !balanceInfo) return;
+    setBusy("topup");
+    setError(null);
+    setMessage(null);
+    const token = tokenRef.current;
+    window.Pi.createPayment(
+      {
+        amount: topupAmount,
+        memo: "linko unified balance top-up",
+        metadata: { purpose: balanceInfo.topupPurpose },
+      },
+      {
+        onReadyForServerApproval: (paymentId) => {
+          void api("/api/payments/approve", token, { paymentId }).catch(
+            (e: Error) => {
+              setError(e.message);
+              setBusy(null);
+            },
+          );
+        },
+        onReadyForServerCompletion: (paymentId, txid) => {
+          void api("/api/payments/complete", token, { paymentId, txid })
+            .then(() => {
+              setMessage(ui[language].topupDone);
+              setBusy(null);
+              void refresh();
+            })
+            .catch((e: Error) => {
+              setError(e.message);
+              setBusy(null);
+            });
+        },
+        onCancel: () => setBusy(null),
+        onError: (paymentError) => {
+          setError(paymentError.message || "payment_error");
+          setBusy(null);
+        },
+      },
+    );
+  }
+
   async function payout() {
     if (!tokenRef.current) return;
     setBusy("payout");
@@ -719,10 +845,16 @@ export default function LinkoApp() {
         <nav className="tabs" aria-label="linko">
           {(
             [
+              ["home", t.home],
+              ["deploy", t.deploy],
+              ["servers", t.servers],
+              ["functions", t.functions],
+              ["sites", t.sites],
+              ["storage", t.storage],
+              ["compute", t.compute],
+              ["provider", t.provider],
               ["network", t.network],
-              ["requester", t.requester],
-              ["worker", t.worker],
-              ["rental", t.rental],
+              ["audit", t.audit],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -736,6 +868,123 @@ export default function LinkoApp() {
           ))}
         </nav>
 
+
+        {tab === "home" && (
+          <div className="panel">
+            <div className="statsGrid">
+              <div className="statCard">
+                <strong dir="ltr">{balanceInfo ? (balanceInfo.balance ?? "—") : "…"}</strong>
+                <span>{t.unifiedBalance}</span>
+              </div>
+              <div className="statCard">
+                <strong dir="ltr">{balanceInfo ? balanceInfo.runningServices : "…"}</strong>
+                <span>{t.runningServices}</span>
+              </div>
+              <div className="statCard">
+                <strong dir="ltr">{balanceInfo ? balanceInfo.spendToday : "…"}</strong>
+                <span>{t.spendToday}</span>
+              </div>
+              <div className="statCard">
+                <strong dir="ltr">{profile ? profile.pendingBalance : "…"}</strong>
+                <span>{t.balance}</span>
+              </div>
+            </div>
+            {balanceInfo?.migrationRequired ? (
+              <p className="warn">{t.balanceMigration}</p>
+            ) : (
+              <>
+                <label>
+                  {t.topupAmount}
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={balanceInfo?.topupMin}
+                    max={balanceInfo?.topupMax}
+                    value={topupAmount}
+                    onChange={(e) => setTopupAmount(Number(e.target.value))}
+                  />
+                </label>
+                {balanceInfo && (
+                  <p className="note">
+                    {t.topupLimits}:{" "}
+                    <span dir="ltr">
+                      {balanceInfo.topupMin} – {balanceInfo.topupMax} Pi
+                    </span>
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className="primary accent"
+                  disabled={!username || busy !== null || !balanceInfo}
+                  onClick={topup}
+                >
+                  {t.topup}
+                </button>
+              </>
+            )}
+            <h2 className="sectionTitle">{t.alerts}</h2>
+            {(() => {
+              const alerts: string[] = [];
+              if (balanceInfo?.migrationRequired) alerts.push(t.alertBalanceMigration);
+              if (profile && profile.pendingBalance > 0) alerts.push(t.alertPending);
+              if (stats && stats.nodes_online === 0) alerts.push(t.alertNoNodes);
+              return alerts.length === 0 ? (
+                <p className="note">{t.noAlerts}</p>
+              ) : (
+                <ul className="jobList">
+                  {alerts.map((alert) => (
+                    <li key={alert}>{alert}</li>
+                  ))}
+                </ul>
+              );
+            })()}
+            <h2 className="sectionTitle">{t.ledger}</h2>
+            {!balanceInfo || balanceInfo.ledger.length === 0 ? (
+              <p className="note">{t.noLedger}</p>
+            ) : (
+              <ul className="jobList">
+                {balanceInfo.ledger.map((entry) => (
+                  <li key={entry.id}>
+                    <span dir="ltr">
+                      {entry.kind} · {entry.amount} Pi
+                      {entry.balanceAfter !== null &&
+                        ` · = ${entry.balanceAfter} Pi`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {tab === "deploy" && (
+          <div className="panel">
+            <p className="note">{t.deployNote}</p>
+            <button type="button" className="primary accent" onClick={() => setTab("servers")}>
+              {t.servers}
+            </button>
+            <button type="button" className="primary accent" onClick={() => setTab("compute")}>
+              {t.compute}
+            </button>
+            {[t.functions, t.sites, t.storage].map((label) => (
+              <button key={label} type="button" className="primary" disabled>
+                {label} — {t.comingSoon}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {(tab === "functions" || tab === "sites" || tab === "storage" || tab === "audit") && (
+          <div className="panel">
+            <h2 className="sectionTitle">
+              {tab === "functions" ? t.functions : tab === "sites" ? t.sites : tab === "storage" ? t.storage : t.audit}
+              {" — "}
+              {t.comingSoon}
+            </h2>
+            <p className="note">{t.comingNote}</p>
+          </div>
+        )}
+
         {tab === "network" && (
           <div className="panel"><h2 className="sectionTitle">{t.catNetwork}</h2><div className="statsGrid">
             {statCards.map(([label, value]) => (
@@ -747,7 +996,7 @@ export default function LinkoApp() {
           </div></div>
         )}
 
-        {tab === "requester" && (
+        {tab === "compute" && (
           <div className="panel">
             <h2 className="sectionTitle">{t.catTasks}</h2>
             <div className="chips" role="radiogroup" aria-label={t.taskType}>
@@ -827,7 +1076,7 @@ export default function LinkoApp() {
           </div>
         )}
 
-        {tab === "rental" && (
+        {tab === "servers" && (
           <div className="panel">
             <h2 className="sectionTitle">{t.catRent}</h2>
             <p className="note">{t.escrowNote}</p>
@@ -931,7 +1180,7 @@ export default function LinkoApp() {
           </div>
         )}
 
-        {tab === "worker" && (
+        {tab === "provider" && (
           <div className="panel">
             <h2 className="sectionTitle">{t.catNode}</h2>
             <p className={working ? "liveDot on" : "liveDot"}>

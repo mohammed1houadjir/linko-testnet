@@ -197,3 +197,10 @@ button:focus-visible {
 .liveDot.on::before { background: #22c55e; box-shadow: 0 0 0 6px rgba(34,197,94,.18); }
 .jobList li { border-radius: 16px; background: rgba(2,6,23,.42); }
 .panel textarea, .panel input { border-radius: 16px; }
+
+/* هيكل P1 الموحد: شريط تبويبات قابل للتمرير أفقيًا على الجوال */
+.tabs {
+  display: flex; overflow-x: auto; scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar { display: none; }
+.tab { flex: 1 0 auto; padding: 0 14px; white-space: nowrap; }

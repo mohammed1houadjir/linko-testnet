@@ -1,7 +1,8 @@
 // خدمة مشتركة لمصادقة الطلبات والتحقق من الدفعات وتسجيلها
 
 import type { Pool } from "pg";
-import { getServerConfig, JOB_PURPOSE, PHASE1_PURPOSE, RENTAL_PURPOSE } from "./config";
+import { verifyTopupPayment } from "./balance-logic";
+import { getServerConfig, JOB_PURPOSE, PHASE1_PURPOSE, RENTAL_PURPOSE, TOPUP_PURPOSE } from "./config";
 import { recordPayment, recordPaymentEvent, upsertUser } from "./db";
 import {
   verifyPhase1Payment,
@@ -96,14 +97,40 @@ export async function loadVerifiedRentalPayment(
   return payment;
 }
 
-// تحقق من دفع ناقص أيًا كان غرضه: اختبار مرحلة أولى أو مهمة أو جلسة كراء
+// جلب دفع شحن رصيد والتحقق منه مقابل حدود الخادم والمستخدم
+export async function loadVerifiedTopupPayment(
+  paymentId: string,
+  userUid?: string,
+): Promise<PiPaymentDto> {
+  const config = getServerConfig();
+  if (!config.piApiKey) throw new PiApiError(503, "server_not_configured");
+  const payment = await fetchPiPayment(config.piApiKey, paymentId);
+  const verification = verifyTopupPayment(payment, {
+    paymentId,
+    userUid,
+    min: config.topupMin,
+    max: config.topupMax,
+  });
+  if (!verification.ok) {
+    if (verification.reason === "payment_cancelled") return payment;
+    throw new PiApiError(422, verification.reason);
+  }
+  return payment;
+}
+
+// تحقق من دفع ناقص أيًا كان غرضه: شحن رصيد أو مهمة أو جلسة كراء أو اختبار مرحلة أولى
 export async function loadVerifiedAnyPayment(
   db: Pool,
   paymentId: string,
+  userUid?: string,
 ): Promise<{ payment: PiPaymentDto; purpose: string; jobId: string | null; rentalId: string | null }> {
   const config = getServerConfig();
   if (!config.piApiKey) throw new PiApiError(503, "server_not_configured");
   const payment = await fetchPiPayment(config.piApiKey, paymentId);
+  if (payment.metadata?.purpose === TOPUP_PURPOSE) {
+    const verified = await loadVerifiedTopupPayment(paymentId, userUid);
+    return { payment: verified, purpose: TOPUP_PURPOSE, jobId: null, rentalId: null };
+  }
   if (payment.metadata?.purpose === JOB_PURPOSE) {
     const jobId = payment.metadata?.jobId;
     if (typeof jobId !== "string") throw new PiApiError(422, "job_mismatch");
@@ -134,7 +161,7 @@ export async function loadVerifiedAnyPayment(
     });
     return { payment: verified, purpose: RENTAL_PURPOSE, jobId: null, rentalId };
   }
-  const verified = await loadVerifiedPayment(paymentId);
+  const verified = await loadVerifiedPayment(paymentId, userUid);
   return { payment: verified, purpose: PHASE1_PURPOSE, jobId: null, rentalId: null };
 }
 

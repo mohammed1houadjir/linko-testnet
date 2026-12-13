@@ -11,7 +11,7 @@ import {
 } from "@/lib/http";
 import {
   authenticateRequest,
-  loadVerifiedPayment,
+  loadVerifiedAnyPayment,
   persistPayment,
   piErrorMessage,
   piErrorStatus,
@@ -36,16 +36,16 @@ export async function POST(request: Request) {
   if (!db || !apiKey) return errorResponse(503, "server_not_configured");
   try {
     const user = await authenticateRequest(request, db);
-    let payment = await loadVerifiedPayment(body.paymentId, user.uid);
+    let { payment, purpose } = await loadVerifiedAnyPayment(db, body.paymentId, user.uid);
     if (payment.status?.developer_completed) {
-      const status = await persistPayment(db, payment, "cancel_rejected_completed");
+      const status = await persistPayment(db, payment, "cancel_rejected_completed", purpose);
       return errorResponse(409, "payment_already_completed", { status });
     }
     if (!payment.status?.cancelled && !payment.status?.user_cancelled) {
       await cancelPiPayment(apiKey, body.paymentId);
-      payment = await loadVerifiedPayment(body.paymentId, user.uid);
+      ({ payment, purpose } = await loadVerifiedAnyPayment(db, body.paymentId, user.uid));
     }
-    const status = await persistPayment(db, payment, "cancelled");
+    const status = await persistPayment(db, payment, "cancelled", purpose);
     return NextResponse.json({ ok: true, paymentId: payment.identifier, status });
   } catch (error) {
     return errorResponse(piErrorStatus(error), piErrorMessage(error));
