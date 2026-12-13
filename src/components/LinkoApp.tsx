@@ -48,13 +48,20 @@ const ui = {
     authenticating: "جارٍ المصادقة…",
     verified: "تم التحقق خادميًا باسم",
     network: "الشبكة",
+    catNetwork: "حالة الشبكة الحية",
+    catTasks: "تصنيف المهام",
+    catNode: "حالة عقدتي",
+    catEarnings: "مستحقاتي وسمعتي",
+    catMyJobs: "مهامي ونتائجها",
+    liveNode: "عقدتي متاحة الآن وتعمل أوتوماتيكيًا",
+    deadNode: "عقدتي غير متاحة حاليًا",
     requester: "طالب حوسبة",
     worker: "عامل",
     jobs: "مهام",
     running: "جارية",
     completed: "مكتملة",
     micros: "قطع موثقة",
-    nodes: "عقد متصلة",
+    nodes: "عقد متاحة الآن",
     users: "مستخدمون",
     paidOut: "دُفع للعمال Pi",
     pending: "مستحقات معلقة Pi",
@@ -96,13 +103,20 @@ const ui = {
     authenticating: "Authenticating…",
     verified: "Server-verified as",
     network: "Network",
+    catNetwork: "Live network status",
+    catTasks: "Task categories",
+    catNode: "My node status",
+    catEarnings: "My earnings and reputation",
+    catMyJobs: "My jobs and results",
+    liveNode: "My node is available now and working automatically",
+    deadNode: "My node is not available right now",
     requester: "Requester",
     worker: "Worker",
     jobs: "Jobs",
     running: "Running",
     completed: "Completed",
     micros: "Verified chunks",
-    nodes: "Online nodes",
+    nodes: "Available nodes now",
     users: "Users",
     paidOut: "Paid to workers (Pi)",
     pending: "Pending earnings (Pi)",
@@ -396,10 +410,32 @@ export default function LinkoApp() {
     }
   }, [username, startWorker]);
 
+  // نبض كل 10 ثوانٍ أثناء العمل: الشبكة تحدد توفر العقدة من نبضها،
+  // فإذا أُغلق التطبيق صمتت العقدة وخرجت من المتاحة تلقائيًا بعد 30 ثانية
+  useEffect(() => {
+    if (!working) return;
+    const beat = () => {
+      if (tokenRef.current) {
+        void api("/api/worker", tokenRef.current, { action: "heartbeat" }).catch(
+          () => undefined,
+        );
+      }
+    };
+    beat();
+    const timer = window.setInterval(beat, 10_000);
+    return () => window.clearInterval(timer);
+  }, [working]);
+
   async function toggleWorker() {
     if (working) {
       workingRef.current = false;
       setWorking(false);
+      // إبلاغ الشبكة فورًا فتخرج العقدة من المتاحة وتعود قطعها لغيرها
+      if (tokenRef.current) {
+        void api("/api/worker", tokenRef.current, { action: "stop" }).catch(
+          () => undefined,
+        );
+      }
       return;
     }
     setError(null);
@@ -512,29 +548,37 @@ export default function LinkoApp() {
         </nav>
 
         {tab === "network" && (
-          <div className="statsGrid">
+          <div className="panel"><h2 className="sectionTitle">{t.catNetwork}</h2><div className="statsGrid">
             {statCards.map(([label, value]) => (
               <div key={label} className="statCard">
                 <strong dir="ltr">{value}</strong>
                 <span>{label}</span>
               </div>
             ))}
-          </div>
+          </div></div>
         )}
 
         {tab === "requester" && (
           <div className="panel">
-            <label>
-              {t.taskType}
-              <select
-                value={taskType}
-                onChange={(e) => setTaskType(e.target.value)}
-              >
-                <option value="word_count">{t.wordCount}</option>
-                <option value="sha256_lines">{t.shaLines}</option>
-                <option value="image_resize">{t.imageResize}</option>
-              </select>
-            </label>
+            <h2 className="sectionTitle">{t.catTasks}</h2>
+            <div className="chips" role="radiogroup" aria-label={t.taskType}>
+              {([
+                ["word_count", t.wordCount],
+                ["sha256_lines", t.shaLines],
+                ["image_resize", t.imageResize],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="radio"
+                  aria-checked={taskType === key}
+                  className={taskType === key ? "chip active" : "chip"}
+                  onClick={() => setTaskType(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             {taskType === "image_resize" ? (
               <>
                 <input
@@ -575,7 +619,7 @@ export default function LinkoApp() {
             >
               {t.createPay}
             </button>
-            <h2>{t.myJobs}</h2>
+            <h2 className="sectionTitle">{t.catMyJobs}</h2>
             {jobs.length === 0 ? (
               <p className="note">{t.noJobs}</p>
             ) : (
@@ -596,6 +640,10 @@ export default function LinkoApp() {
 
         {tab === "worker" && (
           <div className="panel">
+            <h2 className="sectionTitle">{t.catNode}</h2>
+            <p className={working ? "liveDot on" : "liveDot"}>
+              {working ? t.liveNode : t.deadNode}
+            </p>
             <p>{t.autoNode}</p>
             <p>
               {workerState === "busy"
@@ -604,6 +652,7 @@ export default function LinkoApp() {
                   ? t.workerWaiting
                   : t.workerIdle}
             </p>
+            <h2 className="sectionTitle">{t.catEarnings}</h2>
             {profile && (
               <div className="statsGrid">
                 <div className="statCard">
