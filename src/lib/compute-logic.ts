@@ -8,6 +8,22 @@ export const MAX_IMAGE_DATA_URL_CHARS = 2_000_000;
 export const CHUNK_CHARS = 2_000;
 export const WORKER_SHARE = 0.8;
 
+// الشبكة تحدد توفر العقد تلقائيًا: نبض كل 10 ثوانٍ، وتُعد العقدة ميتة بعد 30 ثانية صمت
+export const NODE_HEARTBEAT_SECONDS = 10;
+export const NODE_TTL_SECONDS = 30;
+
+// عقدة متاحة فقط إذا وصل نبضها داخل مهلة TTL
+export function isNodeAvailable(
+  lastSeenAt: Date | string | null | undefined,
+  now: Date = new Date(),
+  ttlSeconds: number = NODE_TTL_SECONDS,
+): boolean {
+  if (!lastSeenAt) return false;
+  const seen = new Date(lastSeenAt).getTime();
+  if (!Number.isFinite(seen)) return false;
+  return now.getTime() - seen <= ttlSeconds * 1000;
+}
+
 export interface MicroPayload {
   kind: TaskType;
   text?: string;
