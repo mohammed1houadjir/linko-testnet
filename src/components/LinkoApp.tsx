@@ -475,15 +475,15 @@ export default function LinkoApp() {
     reader.readAsDataURL(file);
   }
 
-  const statCards: Array<[string, number]> = [
-    [t.jobs, stats?.jobs_total ?? 0],
-    [t.running, stats?.jobs_running ?? 0],
-    [t.completed, stats?.jobs_completed ?? 0],
-    [t.micros, stats?.micros_accepted ?? 0],
-    [t.nodes, stats?.nodes_online ?? 0],
-    [t.users, stats?.users_total ?? 0],
-    [t.paidOut, stats?.paid_out ?? 0],
-    [t.pending, stats?.pending_total ?? 0],
+  const statCards: Array<[string, number | null]> = [
+    [t.jobs, stats?.jobs_total ?? null],
+    [t.running, stats?.jobs_running ?? null],
+    [t.completed, stats?.jobs_completed ?? null],
+    [t.micros, stats?.micros_accepted ?? null],
+    [t.nodes, stats?.nodes_online ?? null],
+    [t.users, stats?.users_total ?? null],
+    [t.paidOut, stats?.paid_out ?? null],
+    [t.pending, stats?.pending_total ?? null],
   ];
 
   return (
@@ -551,7 +551,7 @@ export default function LinkoApp() {
           <div className="panel"><h2 className="sectionTitle">{t.catNetwork}</h2><div className="statsGrid">
             {statCards.map(([label, value]) => (
               <div key={label} className="statCard">
-                <strong dir="ltr">{value}</strong>
+                <strong dir="ltr">{value ?? "…"}</strong>
                 <span>{label}</span>
               </div>
             ))}
