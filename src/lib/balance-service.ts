@@ -110,9 +110,33 @@ export async function balanceSummary(
     // قبل ترحيل المرحلة الثالثة لا جلسات كراء أصلًا
     if (!isBalanceMissing(error)) throw error;
   }
+  let serverSpend = 0;
+  let runningServers = 0;
+  try {
+    const debit = await db.query<{ total: string }>(
+      `select coalesce(sum(-amount), 0)::text as total from balance_ledger
+       where pi_uid = $1 and kind = 'debit'
+         and created_at >= date_trunc('day', now())`,
+      [piUid],
+    );
+    serverSpend = Number(debit.rows[0].total);
+  } catch (error) {
+    if (!isBalanceMissing(error)) throw error;
+  }
+  try {
+    const servers = await db.query<{ count: string }>(
+      `select count(*)::text as count from servers
+       where owner_pi_uid = $1 and status in ('placing','running')`,
+      [piUid],
+    );
+    runningServers = Number(servers.rows[0].count);
+  } catch (error) {
+    if (!isBalanceMissing(error)) throw error;
+  }
   const base = {
-    spendToday: Number(spend.rows[0].total),
-    runningServices: Number(runningJobs.rows[0].count) + runningRentals,
+    spendToday: Number(spend.rows[0].total) + serverSpend,
+    runningServices:
+      Number(runningJobs.rows[0].count) + runningRentals + runningServers,
   };
   try {
     const [balanceRow, ledger] = await Promise.all([

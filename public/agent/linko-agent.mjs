@@ -6,10 +6,11 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, freemem, hostname, loadavg, platform, totalmem, uptime } from "node:os";
 import { join } from "node:path";
+import { execFile } from "node:child_process";
 
 const COORDINATOR = (process.env.LINKO_COORDINATOR || "https://linko-testnet.vercel.app").replace(/\/$/, "");
 const DATA_DIR = process.env.LINKO_DATA_DIR || join(process.cwd(), ".linko-agent");
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 mkdirSync(join(DATA_DIR, "cache"), { recursive: true });
 
 // هوية دائمة: زوج مفاتيح يُولد مرة ويُحفظ محليًا فقط
@@ -70,13 +71,30 @@ function specs() {
   };
 }
 
+// تشغيل أمر دون صدفة، بمهلة، وإرجاع مخرجاته
+function run(command, args, timeoutMs = 120_000) {
+  return new Promise((resolve) => {
+    execFile(command, args, { timeout: timeoutMs, maxBuffer: 4 * 1048576 }, (error, stdout, stderr) => {
+      resolve({ ok: !error, stdout: String(stdout || ""), stderr: String(stderr || error?.message || "") });
+    });
+  });
+}
+
+let dockerAvailable = null;
+async function hasDocker() {
+  if (dockerAvailable !== null) return dockerAvailable;
+  const result = await run("docker", ["info", "--format", "{{.ServerVersion}}"], 10_000);
+  dockerAvailable = result.ok && result.stdout.trim().length > 0;
+  return dockerAvailable;
+}
+
 // إعلان ذاتي كل 30 ثانية
 async function announce() {
   const result = await send("announce", {
     label: process.env.LINKO_LABEL || hostname(),
     region: process.env.LINKO_REGION || null,
     version: VERSION,
-    runtimes: ["cdn-cache", "micro-jobs"],
+    runtimes: (await hasDocker()) ? ["cdn-cache", "micro-jobs", "containers"] : ["cdn-cache", "micro-jobs"],
     specs: specs(),
     load: { load1: loadavg()[0], ramFreeMb: Math.round(freemem() / 1048576) },
     uptimeSeconds: Math.floor(uptime()),
@@ -148,12 +166,111 @@ async function cacheTasks() {
   }
 }
 
+// خوادم الحاويات: توفيق الحالة المطلوبة من المنسق مع Docker المحلي بحدود صارمة
+const serverState = new Map();
+
+async function ensureImage(server) {
+  const tag = `linko-server-${server.id.slice(0, 8)}`;
+  if (server.sourceType === "image") {
+    const pulled = await run("docker", ["pull", server.sourceRef], 600_000);
+    return pulled.ok ? server.sourceRef : null;
+  }
+  const buildDir = join(DATA_DIR, "builds", server.id);
+  mkdirSync(buildDir, { recursive: true });
+  if (server.sourceType === "dockerfile") {
+    writeFileSync(join(buildDir, "Dockerfile"), server.sourceRef);
+  } else {
+    const cloned = await run("git", ["clone", "--depth", "1", server.sourceRef, join(buildDir, "repo")], 300_000);
+    if (!cloned.ok) return null;
+    const built = await run("docker", ["build", "-t", tag, join(buildDir, "repo")], 600_000);
+    return built.ok ? tag : null;
+  }
+  const built = await run("docker", ["build", "-t", tag, buildDir], 600_000);
+  return built.ok ? tag : null;
+}
+
+async function reconcileServer(server) {
+  const name = `linko-${server.id.slice(0, 12)}`;
+  const state = serverState.get(server.id) || { lastReportAt: Date.now(), restarts: 0 };
+  if (server.desiredState !== "running") {
+    await run("docker", ["rm", "-f", name], 30_000);
+    serverState.delete(server.id);
+    return;
+  }
+  const inspect = await run("docker", ["inspect", "-f", "{{.State.Running}} {{.RestartCount}} {{.Id}}", name], 15_000);
+  let running = false;
+  let containerId = null;
+  if (inspect.ok) {
+    const [isRunning, restarts, id] = inspect.stdout.trim().split(" ");
+    running = isRunning === "true";
+    state.restarts = Number(restarts || 0);
+    containerId = id || null;
+  }
+  let error = null;
+  if (!running) {
+    const image = state.image || (await ensureImage(server));
+    if (!image) {
+      error = "image_build_or_pull_failed";
+    } else {
+      state.image = image;
+      await run("docker", ["rm", "-f", name], 30_000);
+      const envArgs = Object.entries(server.envVars || {}).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
+      const volume = `linko-data-${server.id.slice(0, 12)}`;
+      const started = await run("docker", [
+        "run", "-d", "--name", name,
+        "--cpus", String(server.cpuCores),
+        "--memory", `${server.ramMb}m`,
+        "--memory-swap", `${server.ramMb}m`,
+        "--pids-limit", "256",
+        "--read-only", "--tmpfs", "/tmp:size=64m",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--restart", "unless-stopped",
+        "-v", `${volume}:/data`,
+        ...envArgs,
+        image,
+      ], 120_000);
+      running = started.ok;
+      containerId = started.ok ? started.stdout.trim() : null;
+      if (!started.ok) error = started.stderr.slice(0, 300);
+    }
+  }
+  const logs = await run("docker", ["logs", "--tail", "50", name], 15_000);
+  const stats = await run("docker", ["stats", "--no-stream", "--format", "{{json .}}", name], 15_000);
+  let metrics = {};
+  try { metrics = JSON.parse(stats.stdout.trim() || "{}"); } catch { metrics = {}; }
+  const now = Date.now();
+  const periodSeconds = Math.max(1, Math.round((now - state.lastReportAt) / 1000));
+  state.lastReportAt = now;
+  serverState.set(server.id, state);
+  await send("server_report", {
+    serverId: server.id,
+    running,
+    containerId,
+    restartCount: state.restarts,
+    logs: (logs.stdout + logs.stderr).slice(-4000),
+    metrics,
+    periodSeconds: running ? periodSeconds : 0,
+    error,
+  });
+}
+
+async function serverTasks() {
+  if (!(await hasDocker())) return;
+  const { servers } = await send("server_tasks", {});
+  for (const server of servers ?? []) {
+    await reconcileServer(server).catch((e) => console.error("[linko-agent] server", e.message));
+  }
+}
+
 async function loop() {
   await announce();
   await benchmark().catch((error) => console.error("[linko-agent]", error.message));
   await cacheTasks().catch((error) => console.error("[linko-agent]", error.message));
   setInterval(() => announce().catch((e) => console.error("[linko-agent]", e.message)), 30_000);
   setInterval(() => cacheTasks().catch((e) => console.error("[linko-agent]", e.message)), 15_000);
+  await serverTasks().catch((error) => console.error("[linko-agent]", error.message));
+  setInterval(() => serverTasks().catch((e) => console.error("[linko-agent]", e.message)), 30_000);
   // إعادة قياس كل 24 ساعة
   setInterval(() => benchmark().catch((e) => console.error("[linko-agent]", e.message)), 24 * 3600_000);
 }

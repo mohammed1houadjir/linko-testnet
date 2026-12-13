@@ -15,7 +15,7 @@ import {
 // عقدة مزود متاحة إن أعلنت خلال 90 ثانية (إعلان كل 30)
 export const PROVIDER_TTL_SECONDS = 90;
 
-function isMissingTable(error: unknown): boolean {
+export function isMissingTable(error: unknown): boolean {
   return (
     !!error &&
     typeof error === "object" &&
@@ -67,7 +67,7 @@ function textOrNull(value: unknown, max: number): string | null {
 }
 
 // التحقق المشترك من رسالة وكيل موقعة وحماية إعادتها
-async function verifyEnvelope(
+export async function verifyEnvelope(
   db: Pool,
   publicKey: unknown,
   envelope: SignedEnvelope,
@@ -94,7 +94,7 @@ async function verifyEnvelope(
   return { providerId: existing.rows[0]?.id ?? "" };
 }
 
-async function recordNonce(db: Pool, providerId: string, nonce: string): Promise<boolean> {
+export async function recordNonce(db: Pool, providerId: string, nonce: string): Promise<boolean> {
   const row = await db.query(
     `insert into provider_nonces (provider_id, nonce) values ($1, $2)
      on conflict do nothing returning nonce`,

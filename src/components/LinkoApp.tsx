@@ -100,7 +100,7 @@ interface Profile {
 const ui = {
   ar: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P2: وكيل مزود وسجل عقد وCDN موثق على شبكة Pi",
+    phase: "P3: خوادم حاويات على عقد الشبكة بفوترة من الرصيد الموحد",
     home: "الرئيسية",
     deploy: "نشر",
     servers: "خوادم",
@@ -222,10 +222,32 @@ const ui = {
     verifySite: "التحقق من أصول الموقع",
     siteVerified: "تحقق ناجح: كل أصل يطابق بصمته في manifest الموقعة.",
     p2Migration: "خدمات P2 غير متاحة حتى تشغيل ترحيلها في قاعدة البيانات.",
+    catContainers: "خادم حاوية جديد على عقد الشبكة",
+    catMyServers: "خوادم الحاويات الخاصة بي",
+    serverName: "اسم الخادم (حروف صغيرة وأرقام وشرطات)",
+    sourceType: "مصدر الخادم",
+    sourceImage: "صورة Docker",
+    sourceDockerfile: "Dockerfile",
+    sourceGit: "مستودع Git",
+    sourceRef: "مرجع الصورة أو رابط المستودع أو نص Dockerfile",
+    plan: "الخطة والسعر بالساعة من الخادم",
+    envVars: "متغيرات بيئة اختيارية، سطر لكل KEY=value",
+    deployServer: "نشر الخادم (يُفوتر من رصيدك بالقياس)",
+    serverNote: "توظف الشبكة أفضل عقدة متاحة أوتوماتيكيًا، والخصم من رصيدك الموحد بإيصالات قياس موقعة، وإيقاف أوتوماتيكي بعد فترة سماح عند نفاد الرصيد. لا رابط عام بعد: الدخول المباشر للحاوية يأتي مع نفق ingress لاحقًا.",
+    noServers: "لا خوادم حاويات بعد.",
+    stopServer: "إيقاف",
+    startServer: "تشغيل/إعادة نشر",
+    deleteServer: "حذف",
+    billed: "فوتر Pi",
+    catPlacement: "سجل توظيف الخوادم بانهيار الدرجة",
+    noPlacement: "لا قرارات توظيف بعد.",
+    serversRunning: "خوادم حاويات جارية",
+    p3Migration: "خوادم الحاويات غير متاحة حتى تشغيل ترحيل P3 في قاعدة البيانات.",
+    serverCreated: "أُنشئ الخادم؛ التوظيف والفوترة أوتوماتيكيان من رصيدك.",
   },
   en: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P2: provider agent, node registry and verified CDN on Pi Network",
+    phase: "P3: container servers on network nodes, billed from the unified balance",
     home: "Home",
     deploy: "Deploy",
     servers: "Servers",
@@ -347,6 +369,28 @@ const ui = {
     verifySite: "Verify site assets",
     siteVerified: "Verified: every asset matches its hash in the signed manifest.",
     p2Migration: "P2 services are unavailable until their database migration runs.",
+    catContainers: "New container server on network nodes",
+    catMyServers: "My container servers",
+    serverName: "Server name (lowercase letters, digits, dashes)",
+    sourceType: "Server source",
+    sourceImage: "Docker image",
+    sourceDockerfile: "Dockerfile",
+    sourceGit: "Git repository",
+    sourceRef: "Image reference, repository URL, or Dockerfile text",
+    plan: "Plan and hourly price from the server",
+    envVars: "Optional env vars, one KEY=value per line",
+    deployServer: "Deploy server (metered from your balance)",
+    serverNote: "The network places it on the best available node automatically; billing debits your unified balance via signed metering receipts, with auto-suspend after a grace period at zero balance. No public URL yet: direct ingress comes with a later tunnel phase.",
+    noServers: "No container servers yet.",
+    stopServer: "Stop",
+    startServer: "Start/redeploy",
+    deleteServer: "Delete",
+    billed: "Billed Pi",
+    catPlacement: "Server placement log with score breakdown",
+    noPlacement: "No placement decisions yet.",
+    serversRunning: "Container servers running",
+    p3Migration: "Container servers are unavailable until the P3 migration runs.",
+    serverCreated: "Server created; placement and billing are automatic from your balance.",
   },
 } as const;
 
@@ -409,6 +453,14 @@ export default function LinkoApp() {
   const [siteSlug, setSiteSlug] = useState("");
   const [siteFiles, setSiteFiles] = useState<File[]>([]);
   const [topupAmount, setTopupAmount] = useState(0.1);
+  const [myServers, setMyServers] = useState<Array<Record<string, unknown>>>([]);
+  const [serverPlans, setServerPlans] = useState<Array<Record<string, unknown>>>([]);
+  const [placementLog, setPlacementLog] = useState<Array<Record<string, unknown>>>([]);
+  const [serverName, setServerName] = useState("");
+  const [sourceType, setSourceType] = useState("image");
+  const [sourceRef, setSourceRef] = useState("");
+  const [planId, setPlanId] = useState("nano");
+  const [envText, setEnvText] = useState("");
   const [working, setWorking] = useState(false);
   const [workerState, setWorkerState] = useState<"idle" | "waiting" | "busy">("idle");
   const tokenRef = useRef<string | null>(null);
@@ -446,6 +498,12 @@ export default function LinkoApp() {
       setStats(null);
     }
     try {
+      const placement = await api("/api/placement", null);
+      setPlacementLog(placement.log as Array<Record<string, unknown>>);
+    } catch {
+      setPlacementLog([]);
+    }
+    try {
       const registry = await api("/api/providers", null);
       setProviders(registry.providers as Array<Record<string, unknown>>);
     } catch {
@@ -476,6 +534,14 @@ export default function LinkoApp() {
         } catch {
           setMyProviders([]);
           setSites([]);
+        }
+        try {
+          const serverData = await api("/api/servers", tokenRef.current);
+          setMyServers(serverData.servers as Array<Record<string, unknown>>);
+          setServerPlans(serverData.plans as Array<Record<string, unknown>>);
+        } catch {
+          setMyServers([]);
+          setServerPlans([]);
         }
         try {
           const rentalData = await api("/api/rentals", tokenRef.current);
@@ -941,6 +1007,48 @@ export default function LinkoApp() {
     }
   }
 
+  // نشر خادم حاوية يُوظف ويُفوتر أوتوماتيكيًا من الرصيد الموحد
+  async function createContainerServer() {
+    if (!tokenRef.current) return;
+    setBusy("server");
+    setError(null);
+    setMessage(null);
+    try {
+      const envVars: Record<string, string> = {};
+      for (const line of envText.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const eq = trimmed.indexOf("=");
+        if (eq > 0) envVars[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1);
+      }
+      await api("/api/servers", tokenRef.current, {
+        action: "create",
+        name: serverName,
+        sourceType,
+        sourceRef,
+        planId,
+        envVars,
+        autoRenew: true,
+      });
+      setMessage(t.serverCreated);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "server_failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function containerServerAction(serverId: string, action: string) {
+    if (!tokenRef.current) return;
+    try {
+      await api("/api/servers", tokenRef.current, { action, serverId });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "server_failed");
+    }
+  }
+
   // رمز اقتران يربط وكيل المزود بحساب صاحبه
   async function createPairing() {
     if (!tokenRef.current) return;
@@ -974,6 +1082,7 @@ export default function LinkoApp() {
     [t.cdnAssets, stats?.cdn_assets ?? null],
     [t.cdnHits, stats?.cdn_node_hits ?? null],
     [t.cdnOrigin, stats?.cdn_origin_serves ?? null],
+    [t.serversRunning, stats?.servers_running ?? null],
   ];
 
   return (
@@ -1248,6 +1357,29 @@ export default function LinkoApp() {
                 ))}
               </ul>
             )}
+            <h2 className="sectionTitle">{t.catPlacement}</h2>
+            {placementLog.length === 0 ? (
+              <p className="note">{t.noPlacement}</p>
+            ) : (
+              <ul className="jobList">
+                {placementLog.map((entry, index) => (
+                  <li key={index}>
+                    <span dir="ltr">
+                      {String(entry.server_name ?? "?")} · {String(entry.decision)}
+                      {entry.provider_label ? ` · ${String(entry.provider_label)}` : ""}
+                      {entry.score !== null && entry.score !== undefined ? ` · score ${String(entry.score)}` : ""}
+                      {entry.reason ? ` · ${String(entry.reason)}` : ""}
+                    </span>
+                    {entry.breakdown && typeof entry.breakdown === "object" && Object.keys(entry.breakdown as object).length > 0 ? (
+                      <>
+                        <br />
+                        <span dir="ltr">{JSON.stringify(entry.breakdown)}</span>
+                      </>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
@@ -1333,6 +1465,102 @@ export default function LinkoApp() {
 
         {tab === "servers" && (
           <div className="panel">
+            <h2 className="sectionTitle">{t.catContainers}</h2>
+            <p className="note">{t.serverNote}</p>
+            {serverPlans.length === 0 ? (
+              <p className="note">{t.p3Migration}</p>
+            ) : (
+              <>
+                <label>
+                  {t.serverName}
+                  <input value={serverName} onChange={(e) => setServerName(e.target.value)} dir="ltr" />
+                </label>
+                <div className="chips" role="radiogroup" aria-label={t.sourceType}>
+                  {([
+                    ["image", t.sourceImage],
+                    ["dockerfile", t.sourceDockerfile],
+                    ["git", t.sourceGit],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="radio"
+                      aria-checked={sourceType === key}
+                      className={sourceType === key ? "chip active" : "chip"}
+                      onClick={() => setSourceType(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <label>
+                  {t.sourceRef}
+                  <textarea value={sourceRef} onChange={(e) => setSourceRef(e.target.value)} dir="ltr" rows={sourceType === "dockerfile" ? 6 : 2} />
+                </label>
+                <div className="chips" role="radiogroup" aria-label={t.plan}>
+                  {serverPlans.map((plan) => (
+                    <button
+                      key={String(plan.id)}
+                      type="button"
+                      role="radio"
+                      aria-checked={planId === String(plan.id)}
+                      className={planId === String(plan.id) ? "chip active" : "chip"}
+                      onClick={() => setPlanId(String(plan.id))}
+                    >
+                      <span dir="ltr">
+                        {String(plan.id)} · {String(plan.cpuCores)} CPU · {String(plan.ramMb)}MB · {String(plan.pricePerHourPi)} Pi/h
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <label>
+                  {t.envVars}
+                  <textarea value={envText} onChange={(e) => setEnvText(e.target.value)} dir="ltr" rows={2} />
+                </label>
+                <button
+                  type="button"
+                  className="primary accent"
+                  disabled={!username || busy !== null || !serverName || !sourceRef}
+                  onClick={() => void createContainerServer()}
+                >
+                  {t.deployServer}
+                </button>
+              </>
+            )}
+            <h2 className="sectionTitle">{t.catMyServers}</h2>
+            {myServers.length === 0 ? (
+              <p className="note">{t.noServers}</p>
+            ) : (
+              <ul className="jobList">
+                {myServers.map((server) => (
+                  <li key={String(server.id)}>
+                    <strong dir="ltr">{String(server.name)}</strong> —{" "}
+                    <span dir="ltr">
+                      {String(server.status)} · {String(server.plan_id)} · {t.billed}: {String(server.total_billed_pi)} Pi
+                    </span>
+                    <br />
+                    <span dir="ltr">
+                      {String(server.provider_label ?? t.unavailable)}
+                      {server.provider_region ? ` · ${String(server.provider_region)}` : ""}
+                      {` · restarts ${String(server.restart_count)}`}
+                    </span>
+                    {typeof server.last_logs === "string" && server.last_logs ? (
+                      <pre dir="ltr">{String(server.last_logs).slice(-1000)}</pre>
+                    ) : null}
+                    <br />
+                    <button type="button" className="primary" onClick={() => void containerServerAction(String(server.id), "stop")}>
+                      {t.stopServer}
+                    </button>{" "}
+                    <button type="button" className="primary" onClick={() => void containerServerAction(String(server.id), "redeploy")}>
+                      {t.startServer}
+                    </button>{" "}
+                    <button type="button" className="primary" onClick={() => void containerServerAction(String(server.id), "delete")}>
+                      {t.deleteServer}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             <h2 className="sectionTitle">{t.catRent}</h2>
             <p className="note">{t.escrowNote}</p>
             <div className="chips" role="radiogroup" aria-label={t.duration}>
