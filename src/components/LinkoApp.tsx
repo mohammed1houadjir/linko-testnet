@@ -144,6 +144,7 @@ const ui = {
     catNode: "حالة عقدتي",
     catEarnings: "مستحقاتي وسمعتي",
     catMyJobs: "مهامي ونتائجها",
+    liveUpdated: "بيانات حية، آخر تحديث",
     liveNode: "عقدتي متاحة الآن وتعمل أوتوماتيكيًا",
     deadNode: "عقدتي غير متاحة حاليًا",
     requester: "طالب حوسبة",
@@ -367,6 +368,7 @@ const ui = {
     catNode: "My node status",
     catEarnings: "My earnings and reputation",
     catMyJobs: "My jobs and results",
+    liveUpdated: "Live data, last updated",
     liveNode: "My node is available now and working automatically",
     deadNode: "My node is not available right now",
     requester: "Requester",
@@ -592,6 +594,8 @@ export default function LinkoApp() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [stats, setStats] = useState<Record<string, number> | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const refreshingRef = useRef(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [jobPrice, setJobPrice] = useState<number | null>(null);
@@ -676,9 +680,14 @@ export default function LinkoApp() {
 
   // تحديث دوري قصير للوحة والمهام والملف من قاعدة البيانات
   const refresh = useCallback(async () => {
+    // منع تراكب التحديثات وإيقافها والصفحة مخفية حتى لا تزدحم الشبكة
+    if (refreshingRef.current || document.hidden) return;
+    refreshingRef.current = true;
+    try {
     try {
       const network = await api("/api/network", null);
       setStats(network.stats as Record<string, number>);
+      setLastUpdated(new Date());
     } catch {
       setStats(null);
     }
@@ -773,6 +782,9 @@ export default function LinkoApp() {
       } catch {
         // تبقى القيم السابقة حتى ينجح التحديث التالي
       }
+    }
+    } finally {
+      refreshingRef.current = false;
     }
   }, []);
 
@@ -1601,6 +1613,14 @@ export default function LinkoApp() {
               {busy === "auth" ? t.autoAuth : t.authenticate}
             </button>
           )}
+          {lastUpdated && (
+            <p className="liveDot on">
+              {t.liveUpdated}{" "}
+              <span dir="ltr">
+                {lastUpdated.toLocaleTimeString(language === "ar" ? "ar-DZ" : "en-GB")}
+              </span>
+            </p>
+          )}
           {message && <p dir="ltr">{message}</p>}
           {error && (
             <p className="error" role="alert">
@@ -1628,6 +1648,8 @@ export default function LinkoApp() {
               key={key}
               type="button"
               className={tab === key ? "tab active" : "tab"}
+              aria-current={tab === key ? "page" : undefined}
+              aria-pressed={tab === key}
               onClick={() => setTab(key)}
             >
               {label}
