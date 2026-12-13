@@ -100,7 +100,7 @@ interface Profile {
 const ui = {
   ar: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P3: خوادم حاويات على عقد الشبكة بفوترة من الرصيد الموحد",
+    phase: "P4: دوال حافة WASM على عقد الشبكة بفوترة من الرصيد الموحد",
     home: "الرئيسية",
     deploy: "نشر",
     servers: "خوادم",
@@ -244,10 +244,31 @@ const ui = {
     serversRunning: "خوادم حاويات جارية",
     p3Migration: "خوادم الحاويات غير متاحة حتى تشغيل ترحيل P3 في قاعدة البيانات.",
     serverCreated: "أُنشئ الخادم؛ التوظيف والفوترة أوتوماتيكيان من رصيدك.",
+    catDeployFunction: "نشر دالة حافة",
+    functionName: "اسم الدالة (حروف صغيرة وأرقام وشرطات)",
+    functionMode: "وضع التنفيذ",
+    modeFast: "سريع: عقدة واحدة وفحوص عشوائية",
+    modeVerified: "موثق: تنفيذ مكرر وتصويت أغلبية",
+    functionSourceType: "نوع المصدر",
+    functionSource: "مصدر JS يصدّر handler(input, ctx) أو وحدة WASM بصيغة base64 تصدّر run()",
+    fetchAllowlist: "مضيفو fetch المسموحون، مفصولون بفواصل",
+    deployFunction: "نشر الدالة",
+    functionCreated: "نُشرت الدالة على الشبكة.",
+    functionNote: "توجّه الشبكة الاستدعاء لأقرب عقدة سليمة بزمن استجابة مقاس، والخصم من رصيدك الموحد لكل استدعاء. حدود صارمة: زمن وذاكرة، بلا ملفات ولا sockets، وfetch لقائمة السماح فقط.",
+    catMyFunctions: "دوالّي",
+    noFunctions: "لا دوال بعد.",
+    invokeInput: "إدخال الاستدعاء",
+    invoke: "استدعاء",
+    invocationSent: "أُرسل الاستدعاء إلى عقد الشبكة؛ النتيجة تظهر في السجل.",
+    catInvocations: "سجل الاستدعاءات الحقيقي",
+    noInvocations: "لا استدعاءات بعد.",
+    coldStart: "بدء بارد مقاس ms",
+    pricePerInvocation: "سعر الاستدعاء Pi من الخادم",
+    p4Migration: "دوال الحافة غير متاحة حتى تشغيل ترحيل P4 في قاعدة البيانات.",
   },
   en: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P3: container servers on network nodes, billed from the unified balance",
+    phase: "P4: WASM edge functions on network nodes, billed from the unified balance",
     home: "Home",
     deploy: "Deploy",
     servers: "Servers",
@@ -391,6 +412,27 @@ const ui = {
     serversRunning: "Container servers running",
     p3Migration: "Container servers are unavailable until the P3 migration runs.",
     serverCreated: "Server created; placement and billing are automatic from your balance.",
+    catDeployFunction: "Deploy an edge function",
+    functionName: "Function name (lowercase, digits, dashes)",
+    functionMode: "Execution mode",
+    modeFast: "Fast: one node plus random spot checks",
+    modeVerified: "Verified: redundant execution and majority vote",
+    functionSourceType: "Source type",
+    functionSource: "JS source exporting handler(input, ctx), or a base64 WASM module exporting run()",
+    fetchAllowlist: "Allowed fetch hosts, comma separated",
+    deployFunction: "Deploy function",
+    functionCreated: "Function deployed to the network.",
+    functionNote: "The network routes each invocation to the nearest healthy node by measured latency, billed per call from your unified balance. Strict limits: time and memory, no files or sockets, fetch allow-list only.",
+    catMyFunctions: "My functions",
+    noFunctions: "No functions yet.",
+    invokeInput: "Invocation input",
+    invoke: "Invoke",
+    invocationSent: "Invocation sent to network nodes; the result appears in the log.",
+    catInvocations: "Real invocation log",
+    noInvocations: "No invocations yet.",
+    coldStart: "Measured cold start ms",
+    pricePerInvocation: "Price per invocation (Pi, from server)",
+    p4Migration: "Edge functions are unavailable until the P4 migration runs.",
   },
 } as const;
 
@@ -461,6 +503,15 @@ export default function LinkoApp() {
   const [sourceRef, setSourceRef] = useState("");
   const [planId, setPlanId] = useState("nano");
   const [envText, setEnvText] = useState("");
+  const [myFunctions, setMyFunctions] = useState<Array<Record<string, unknown>>>([]);
+  const [invocations, setInvocations] = useState<Array<Record<string, unknown>>>([]);
+  const [functionPrice, setFunctionPrice] = useState<number | null>(null);
+  const [fnName, setFnName] = useState("");
+  const [fnMode, setFnMode] = useState("fast");
+  const [fnSourceType, setFnSourceType] = useState("js");
+  const [fnSource, setFnSource] = useState("module.exports = async (input) => input.toUpperCase();");
+  const [fnAllowlist, setFnAllowlist] = useState("");
+  const [fnInput, setFnInput] = useState("");
   const [working, setWorking] = useState(false);
   const [workerState, setWorkerState] = useState<"idle" | "waiting" | "busy">("idle");
   const tokenRef = useRef<string | null>(null);
@@ -542,6 +593,16 @@ export default function LinkoApp() {
         } catch {
           setMyServers([]);
           setServerPlans([]);
+        }
+        try {
+          const fnData = await api("/api/functions", tokenRef.current);
+          setMyFunctions(fnData.functions as Array<Record<string, unknown>>);
+          setInvocations(fnData.invocations as Array<Record<string, unknown>>);
+          setFunctionPrice(fnData.pricePerInvocationPi as number);
+        } catch {
+          setMyFunctions([]);
+          setInvocations([]);
+          setFunctionPrice(null);
         }
         try {
           const rentalData = await api("/api/rentals", tokenRef.current);
@@ -1049,6 +1110,50 @@ export default function LinkoApp() {
     }
   }
 
+  // نشر دالة حافة واستدعاؤها على عقد الشبكة بفوترة من الرصيد
+  async function deployFunction() {
+    if (!tokenRef.current) return;
+    setBusy("function");
+    setError(null);
+    setMessage(null);
+    try {
+      await api("/api/functions", tokenRef.current, {
+        action: "create",
+        name: fnName,
+        mode: fnMode,
+        sourceType: fnSourceType,
+        source: fnSource,
+        fetchAllowlist: fnAllowlist,
+      });
+      setMessage(t.functionCreated);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "function_failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function invokeFn(functionId: string) {
+    if (!tokenRef.current) return;
+    setBusy("invoke");
+    setError(null);
+    setMessage(null);
+    try {
+      await api("/api/functions", tokenRef.current, {
+        action: "invoke",
+        functionId,
+        input: fnInput,
+      });
+      setMessage(t.invocationSent);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "invoke_failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   // رمز اقتران يربط وكيل المزود بحساب صاحبه
   async function createPairing() {
     if (!tokenRef.current) return;
@@ -1254,7 +1359,10 @@ export default function LinkoApp() {
             <button type="button" className="primary accent" onClick={() => setTab("sites")}>
               {t.sites}
             </button>
-            {[t.functions, t.storage].map((label) => (
+            <button type="button" className="primary accent" onClick={() => setTab("functions")}>
+              {t.functions}
+            </button>
+            {[t.storage].map((label) => (
               <button key={label} type="button" className="primary" disabled>
                 {label} — {t.comingSoon}
               </button>
@@ -1262,14 +1370,81 @@ export default function LinkoApp() {
           </div>
         )}
 
-        {(tab === "functions" || tab === "storage" || tab === "audit") && (
+        {(tab === "storage" || tab === "audit") && (
           <div className="panel">
             <h2 className="sectionTitle">
-              {tab === "functions" ? t.functions : tab === "storage" ? t.storage : t.audit}
+              {tab === "storage" ? t.storage : t.audit}
               {" — "}
               {t.comingSoon}
             </h2>
             <p className="note">{t.comingNote}</p>
+          </div>
+        )}
+
+        {tab === "functions" && (
+          <div className="panel">
+            <h2 className="sectionTitle">{t.catDeployFunction}</h2>
+            <p className="note">{t.functionNote}</p>
+            {functionPrice !== null && (
+              <p className="note">{t.pricePerInvocation}: {functionPrice}</p>
+            )}
+            <label>{t.functionName}
+              <input value={fnName} onChange={(e) => setFnName(e.target.value)} dir="ltr" />
+            </label>
+            <label>{t.functionMode}
+              <select value={fnMode} onChange={(e) => setFnMode(e.target.value)}>
+                <option value="fast">{t.modeFast}</option>
+                <option value="verified">{t.modeVerified}</option>
+              </select>
+            </label>
+            <label>{t.functionSourceType}
+              <select value={fnSourceType} onChange={(e) => setFnSourceType(e.target.value)}>
+                <option value="js">JavaScript</option>
+                <option value="wasm">WebAssembly (base64)</option>
+              </select>
+            </label>
+            <label>{t.functionSource}
+              <textarea value={fnSource} onChange={(e) => setFnSource(e.target.value)} dir="ltr" rows={5} />
+            </label>
+            <label>{t.fetchAllowlist}
+              <input value={fnAllowlist} onChange={(e) => setFnAllowlist(e.target.value)} dir="ltr" />
+            </label>
+            <button type="button" className="primary accent" disabled={busy !== null} onClick={() => void deployFunction()}>
+              {t.deployFunction}
+            </button>
+            <h2 className="sectionTitle">{t.catMyFunctions}</h2>
+            {myFunctions.length === 0 && <p className="note">{t.noFunctions}</p>}
+            <label>{t.invokeInput}
+              <input value={fnInput} onChange={(e) => setFnInput(e.target.value)} />
+            </label>
+            <ul className="list">
+              {myFunctions.map((fn) => (
+                <li key={String(fn.id)}>
+                  <strong dir="ltr">{String(fn.name)}</strong>
+                  {" · "}{String(fn.mode)}{" · "}{String(fn.sourceType)}
+                  {" · "}{String(fn.invocations)}
+                  {fn.avgColdStartMs !== null && fn.avgColdStartMs !== undefined
+                    ? ` · ${t.coldStart}: ${Number(fn.avgColdStartMs).toFixed(1)}`
+                    : ""}
+                  <button type="button" disabled={busy !== null} onClick={() => void invokeFn(String(fn.id))}>
+                    {t.invoke}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <h2 className="sectionTitle">{t.catInvocations}</h2>
+            {invocations.length === 0 && <p className="note">{t.noInvocations}</p>}
+            <ul className="list">
+              {invocations.map((inv) => (
+                <li key={String(inv.id)}>
+                  <strong dir="ltr">{String(inv.functionName)}</strong>
+                  {" · "}{String(inv.status)}
+                  {" · "}{t.billed}: {String(inv.chargePi)}
+                  {inv.output ? <div dir="auto">{String(inv.output)}</div> : null}
+                  {inv.failureReason ? <div className="note">{String(inv.failureReason)}</div> : null}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 

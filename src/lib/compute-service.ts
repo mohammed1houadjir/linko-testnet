@@ -14,6 +14,7 @@ import {
 } from "./rental-logic";
 import { p2Stats } from "./p2-service";
 import { p3Stats } from "./p3-service";
+import { p4Stats } from "./p4-service";
 
 export const LEASE_SECONDS = 180;
 
@@ -515,6 +516,7 @@ export async function networkStats(db: Pool) {
     // إحصاءات P2 الحية؛ قبل ترحيلها تبقى صفرًا صادقًا
     const p2 = await p2Stats(db).catch(() => null);
     const p3 = await p3Stats(db).catch(() => null);
+    const p4 = await p4Stats(db).catch(() => null);
     return {
       ...base,
       providers_online: 0,
@@ -531,6 +533,12 @@ export async function networkStats(db: Pool) {
       servers_billed_pi: 0,
       metering_receipts: 0,
       ...(p3 ?? {}),
+      functions_total: 0,
+      invocations_total: 0,
+      invocations_completed: 0,
+      functions_billed_pi: 0,
+      avg_cold_start_ms: 0,
+      ...(p4 ?? {}),
     };
   } catch (error) {
     await client.query("rollback");
