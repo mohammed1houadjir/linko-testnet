@@ -3,6 +3,7 @@
 import type { Pool, PoolClient } from "pg";
 import {
   consensusDecision,
+  NODE_TTL_SECONDS,
   validateAndChunkJob,
   workerReward,
   type MicroPayload,
@@ -98,8 +99,62 @@ export async function registerNode(db: Pool, piUid: string, label: string) {
   return row.rows[0];
 }
 
+// نبض عقدة: الشبكة تعرف توفرها من آخر نبض فقط
+export async function heartbeatNode(db: Pool, piUid: string) {
+  const row = await db.query(
+    `insert into nodes (pi_uid, label) values ($1, 'worker')
+     on conflict (pi_uid) do update set status = 'online', last_seen_at = now()
+     returning id, status, last_seen_at`,
+    [piUid],
+  );
+  return row.rows[0];
+}
+
+// إيقاف صريح: تخرج العقدة من المتاحة فورًا وتُعاد قطعها المؤجرة للشبكة
+export async function stopNode(db: Pool, piUid: string) {
+  const client = await db.connect();
+  try {
+    await client.query("begin");
+    await client.query(
+      `update assignments set status = 'expired'
+       where worker_uid = $1 and status = 'leased'`,
+      [piUid],
+    );
+    await client.query(
+      `update nodes set status = 'offline' where pi_uid = $1`,
+      [piUid],
+    );
+    await client.query("commit");
+    return { status: "offline" };
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+// الشبكة تحدد العقد المتاحة تلقائيًا: صمت أطول من TTL يعني موت العقدة،
+// فتُطفأ حالتها وتُنهى إيجاراتها وتعود قطعها متاحة لعقد حية أخرى
+async function reapDeadNodes(client: PoolClient): Promise<void> {
+  await client.query(
+    `update assignments a set status = 'expired'
+     from nodes n
+     where a.worker_uid = n.pi_uid and a.status = 'leased'
+       and n.last_seen_at <= now() - ($1 || ' seconds')::interval`,
+    [String(NODE_TTL_SECONDS)],
+  );
+  await client.query(
+    `update nodes set status = 'offline'
+     where status = 'online'
+       and last_seen_at <= now() - ($1 || ' seconds')::interval`,
+    [String(NODE_TTL_SECONDS)],
+  );
+}
+
 // إنهاء الإيجارات المنتهية وإعادة إدراج قطعها
 async function expireLeases(client: PoolClient): Promise<void> {
+  await reapDeadNodes(client);
   await client.query(
     `update assignments set status = 'expired'
      where status = 'leased' and expires_at < now()`,
@@ -227,6 +282,10 @@ export async function submitResult(
   const client = await db.connect();
   try {
     await client.query("begin");
+    await client.query(
+      `update nodes set last_seen_at = now(), status = 'online' where pi_uid = $1`,
+      [workerUid],
+    );
     const assignment = await client.query<{
       micro_job_id: string;
       status: string;
@@ -357,22 +416,36 @@ export async function submitResult(
   }
 }
 
-// إحصاءات الشبكة الحقيقية من قاعدة البيانات فقط
+// إحصاءات الشبكة الحقيقية: تُحصد العقد الميتة أولًا فلا تُعدّ متاحة أبدًا
 export async function networkStats(db: Pool) {
-  const stats = await db.query<Record<string, string>>(
-    `select
-       (select count(*) from jobs)::text as jobs_total,
-       (select count(*) from jobs where status = 'running')::text as jobs_running,
-       (select count(*) from jobs where status = 'completed')::text as jobs_completed,
-       (select count(*) from micro_jobs where status = 'accepted')::text as micros_accepted,
-       (select count(*) from nodes where last_seen_at > now() - interval '5 minutes')::text as nodes_online,
-       (select count(*) from nodes)::text as nodes_total,
-       (select count(*) from users)::text as users_total,
-       (select coalesce(sum(amount), 0) from payouts where status = 'completed')::text as paid_out,
-       (select coalesce(sum(pending_balance), 0) from users)::text as pending_total`,
-  );
-  const row = stats.rows[0];
-  return Object.fromEntries(
-    Object.entries(row).map(([key, value]) => [key, Number(value)]),
-  );
+  const client = await db.connect();
+  try {
+    await client.query("begin");
+    await reapDeadNodes(client);
+    const stats = await client.query<Record<string, string>>(
+      `select
+         (select count(*) from jobs)::text as jobs_total,
+         (select count(*) from jobs where status = 'running')::text as jobs_running,
+         (select count(*) from jobs where status = 'completed')::text as jobs_completed,
+         (select count(*) from micro_jobs where status = 'accepted')::text as micros_accepted,
+         (select count(*) from nodes
+           where status = 'online'
+             and last_seen_at > now() - ($1 || ' seconds')::interval)::text as nodes_online,
+         (select count(*) from nodes)::text as nodes_total,
+         (select count(*) from users)::text as users_total,
+         (select coalesce(sum(amount), 0) from payouts where status = 'completed')::text as paid_out,
+         (select coalesce(sum(pending_balance), 0) from users)::text as pending_total`,
+      [String(NODE_TTL_SECONDS)],
+    );
+    await client.query("commit");
+    const row = stats.rows[0];
+    return Object.fromEntries(
+      Object.entries(row).map(([key, value]) => [key, Number(value)]),
+    );
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
