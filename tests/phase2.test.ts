@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   consensusDecision,
   countWords,
+  isNodeAvailable,
   isValidResultHash,
+  NODE_TTL_SECONDS,
   splitText,
   validateAndChunkJob,
   workerReward,
@@ -135,5 +137,20 @@ describe("الصرف الأوتوماتيكي A2U", () => {
     expect(shouldAutoPayout(0.005, 0.01, true)).toBe(false);
     expect(shouldAutoPayout(0.04, 0.01, false)).toBe(false);
     expect(shouldAutoPayout(0, 0.01, true)).toBe(false);
+  });
+});
+
+describe("الشبكة تحدد العقد المتاحة تلقائيًا", () => {
+  it("عقدة بنبض حديث متاحة، والصامتة أطول من TTL ميتة", () => {
+    const now = new Date("2026-12-13T16:00:00Z");
+    expect(isNodeAvailable(new Date(now.getTime() - 5_000), now)).toBe(true);
+    expect(
+      isNodeAvailable(new Date(now.getTime() - NODE_TTL_SECONDS * 1000), now),
+    ).toBe(true);
+    expect(
+      isNodeAvailable(new Date(now.getTime() - (NODE_TTL_SECONDS + 1) * 1000), now),
+    ).toBe(false);
+    expect(isNodeAvailable(null, now)).toBe(false);
+    expect(isNodeAvailable("not-a-date", now)).toBe(false);
   });
 });
