@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// وكيل مزود linko: اتصال صادر فقط، هوية Ed25519، إعلان وقياس وتخزين CDN موقعة
+// وكيل مزود linko: اتصال صادر فقط، هوية Ed25519، إعلان وقياس وCDN وخوادم ودوال وتخزين وحوسبة موقعة
 // التشغيل: LINKO_COORDINATOR=https://linko-testnet.vercel.app LINKO_PAIRING_CODE=... node linko-agent.mjs
 
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
@@ -11,7 +11,7 @@ import { Worker } from "node:worker_threads";
 
 const COORDINATOR = (process.env.LINKO_COORDINATOR || "https://linko-testnet.vercel.app").replace(/\/$/, "");
 const DATA_DIR = process.env.LINKO_DATA_DIR || join(process.cwd(), ".linko-agent");
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 mkdirSync(join(DATA_DIR, "cache"), { recursive: true });
 mkdirSync(join(DATA_DIR, "shards"), { recursive: true });
 
@@ -472,6 +472,81 @@ async function storageTasks() {
   }
 }
 
+// حوسبة دفعية نصية حتمية فقط: لا كود عشوائي، والصور لمتصفح Pi بـ Canvas
+function canonicalize(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(canonicalize).join(",")}]`;
+  return `{${Object.entries(value)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${JSON.stringify(k)}:${canonicalize(v)}`)
+    .join(",")}}`;
+}
+
+function executeCompute(payload) {
+  const text = payload.text || "";
+  if (payload.kind === "word_count") {
+    const trimmed = text.trim();
+    return { words: trimmed === "" ? 0 : trimmed.split(/\s+/u).length, chars: text.length };
+  }
+  if (payload.kind === "sha256_lines") {
+    const lines = text.split("\n");
+    return {
+      lines: lines.length,
+      hashes: lines.map((line) => createHash("sha256").update(line).digest("hex")),
+    };
+  }
+  if (payload.kind === "text_transform") {
+    if (payload.operation === "uppercase") return { output: text.toUpperCase() };
+    if (payload.operation === "lowercase") return { output: text.toLowerCase() };
+    if (payload.operation === "trim_lines") {
+      return { output: text.split("\n").map((line) => line.trim()).join("\n") };
+    }
+    if (payload.operation === "sort_lines") {
+      return { output: text.split("\n").sort().join("\n") };
+    }
+    throw new Error("unsupported_operation");
+  }
+  if (payload.kind === "data_convert") {
+    const lines = text.split("\n");
+    if (payload.operation === "csv_to_json") {
+      const keys = (lines[0] || "").split(",").map((key) => key.trim());
+      const rows = lines.slice(1)
+        .filter((row) => row.trim() !== "")
+        .map((row) => {
+          const values = row.split(",");
+          return Object.fromEntries(keys.map((key, i) => [key, (values[i] ?? "").trim()]));
+        });
+      return { rows };
+    }
+    if (payload.operation === "base64_encode") {
+      return { output: lines.map((line) => Buffer.from(line, "utf8").toString("base64")).join("\n") };
+    }
+    if (payload.operation === "base64_decode") {
+      return { output: lines.map((line) => Buffer.from(line.trim(), "base64").toString("utf8")).join("\n") };
+    }
+    if (payload.operation === "hex_encode") {
+      return { output: lines.map((line) => Buffer.from(line, "utf8").toString("hex")).join("\n") };
+    }
+    throw new Error("unsupported_operation");
+  }
+  throw new Error("unsupported_task");
+}
+
+async function computeTasks() {
+  const { computeTasks: tasks } = await send("compute_tasks", {});
+  for (const task of tasks ?? []) {
+    const result = executeCompute(task.payload);
+    const resultHash = createHash("sha256").update(canonicalize(result)).digest("hex");
+    const outcome = await send("compute_result", {
+      assignmentId: task.assignmentId,
+      result,
+      resultHash,
+    });
+    console.log(`[linko-agent] compute ${task.taskType} chunk ${outcome.status}`);
+  }
+}
+
 async function loop() {
   await announce();
   await benchmark().catch((error) => console.error("[linko-agent]", error.message));
@@ -484,6 +559,8 @@ async function loop() {
   setInterval(() => functionTasks().catch((e) => console.error("[linko-agent]", e.message)), 5_000);
   await storageTasks().catch((error) => console.error("[linko-agent]", error.message));
   setInterval(() => storageTasks().catch((e) => console.error("[linko-agent]", e.message)), 10_000);
+  await computeTasks().catch((error) => console.error("[linko-agent]", error.message));
+  setInterval(() => computeTasks().catch((e) => console.error("[linko-agent]", e.message)), 5_000);
   // إعادة قياس كل 24 ساعة
   setInterval(() => benchmark().catch((e) => console.error("[linko-agent]", e.message)), 24 * 3600_000);
 }

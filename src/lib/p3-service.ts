@@ -2,6 +2,7 @@
 
 import type { Pool, PoolClient } from "pg";
 import { isMissingTable, recordNonce, verifyEnvelope, PROVIDER_TTL_SECONDS } from "./p2-service";
+import { logFailover } from "./failover-log";
 import type { SignedEnvelope } from "./p2-logic";
 import {
   chooseNode,
@@ -439,7 +440,13 @@ export async function settleServers(db: Pool): Promise<void> {
   const plans = await listPlans(db);
   // خوادم تنتظر توظيفًا تحاول من جديد عند كل تسوية
   const pending = await db.query<{ id: string; plan_id: string }>(
-    "select id, plan_id from servers where status = 'pending_placement' and desired_state = 'running' limit 20",
+    `select s.id, s.plan_id from servers s
+     where s.status = 'pending_placement' and s.desired_state = 'running'
+       and not exists (
+         select 1 from placement_log l
+         where l.server_id = s.id and l.decision = 'no_candidate'
+           and l.created_at > now() - interval '60 seconds')
+     limit 20`,
   );
   for (const row of pending.rows) {
     const plan = plans.find((p) => p.id === row.plan_id);
@@ -492,7 +499,15 @@ export async function settleServers(db: Pool): Promise<void> {
     } finally {
       client.release();
     }
-    await placeServer(db, row.id, plan, row.provider_id, "failover");
+    await logFailover(db, "servers", row.id, "node_dead_reschedule", {
+      fromProviderId: row.provider_id,
+      downtimeSeconds: Math.floor(Number(row.downtime_seconds)),
+      creditPi: credit,
+    });
+    const placed = await placeServer(db, row.id, plan, row.provider_id, "failover");
+    if (!placed) {
+      await logFailover(db, "servers", row.id, "failover_no_candidate", {});
+    }
   }
   // انتهت فترة السماح والرصيد ما يزال نافدًا: إيقاف أوتوماتيكي
   const expired = await db.query<{ id: string }>(
@@ -506,6 +521,7 @@ export async function settleServers(db: Pool): Promise<void> {
       "insert into placement_log (server_id, decision, reason) values ($1,'suspended','balance_grace_expired')",
       [row.id],
     );
+    await logFailover(db, "servers", row.id, "balance_grace_suspended", {});
   }
 }
 

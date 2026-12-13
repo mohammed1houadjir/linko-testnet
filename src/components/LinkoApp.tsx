@@ -27,6 +27,12 @@ interface Job {
   price: number;
   result: unknown;
   created_at: string;
+  totalMicros?: number;
+  acceptedMicros?: number;
+  failedMicros?: number;
+  progressPercent?: number;
+  refund_pi?: number;
+  billed_from_balance?: boolean;
 }
 
 interface AvailableNode {
@@ -100,7 +106,7 @@ interface Profile {
 const ui = {
   ar: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P5: تخزين مشفر من العميل بترميز محو على عقد الشبكة",
+    phase: "P6: حوسبة دفعية موثقة وتجاوز فشل لكل الخدمات",
     home: "الرئيسية",
     deploy: "نشر",
     servers: "خوادم",
@@ -154,6 +160,20 @@ const ui = {
     wordCount: "عد كلمات نص",
     shaLines: "SHA-256 لأسطر نصية",
     imageResize: "تغيير حجم صورة",
+    imageCompress: "ضغط صورة بتكميم ألوان",
+    textTransform: "تحويل نصي",
+    dataConvert: "تحويل بيانات",
+    operation: "العملية المسموحة",
+    colorLevels: "مستويات الألوان",
+    createBalance: "إنشاء المهمة والخصم من رصيدي الموحد",
+    computeNote: "كل قطعة تنفذها عقدتان مختلفتان (متصفح Pi أو وكيل مزود) ولا تُقبل إلا بتطابق البصمات، وثالث عند الاختلاف. الخصم من رصيدك الموحد واسترداد نسبي أوتوماتيكي عند فشل قطع.",
+    progress: "تقدم موثق",
+    downloadResult: "تنزيل النتيجة JSON",
+    refunded: "استُرد Pi",
+    catFailover: "سجل أحداث تجاوز الفشل لكل الخدمات",
+    noFailover: "لا أحداث تجاوز بعد. الفراغ حقيقي من قاعدة البيانات.",
+    failoverEvents: "أحداث تجاوز فشل",
+    computeBilled: "حوسبة مفوترة Pi",
     textPlaceholder: "الصق النص هنا…",
     targetWidth: "العرض المستهدف بالبكسل",
     createPay: "إنشاء المهمة والدفع بـ Pi",
@@ -294,7 +314,7 @@ const ui = {
   },
   en: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P5: client-encrypted erasure-coded storage on network nodes",
+    phase: "P6: verified batch compute and failover for all services",
     home: "Home",
     deploy: "Deploy",
     servers: "Servers",
@@ -348,6 +368,20 @@ const ui = {
     wordCount: "Count words in text",
     shaLines: "SHA-256 of text lines",
     imageResize: "Resize an image",
+    imageCompress: "Compress image by color quantization",
+    textTransform: "Text transform",
+    dataConvert: "Data conversion",
+    operation: "Allowed operation",
+    colorLevels: "Color levels",
+    createBalance: "Create job and debit my unified balance",
+    computeNote: "Each chunk runs on two different nodes (Pi Browser or provider agent) and is accepted only if hashes match, with a third on disagreement. Billed from your unified balance with automatic proportional refund on failed chunks.",
+    progress: "Verified progress",
+    downloadResult: "Download result JSON",
+    refunded: "Refunded Pi",
+    catFailover: "Failover event log for all services",
+    noFailover: "No failover events yet. This empty state is real database data.",
+    failoverEvents: "Failover events",
+    computeBilled: "Compute billed Pi",
     textPlaceholder: "Paste text here…",
     targetWidth: "Target width in pixels",
     createPay: "Create job and pay with Pi",
@@ -535,6 +569,9 @@ export default function LinkoApp() {
   const [text, setText] = useState("");
   const [imageDataUrl, setImageDataUrl] = useState("");
   const [targetWidth, setTargetWidth] = useState(256);
+  const [operation, setOperation] = useState("uppercase");
+  const [colorLevels, setColorLevels] = useState(16);
+  const [failoverLog, setFailoverLog] = useState<Array<Record<string, unknown>>>([]);
   const [availableNodes, setAvailableNodes] = useState<AvailableNode[]>([]);
   const [rentals, setRentals] = useState<Rental[]>([]);
   const [rentalDuration, setRentalDuration] = useState(15);
@@ -615,6 +652,12 @@ export default function LinkoApp() {
       setPlacementLog(placement.log as Array<Record<string, unknown>>);
     } catch {
       setPlacementLog([]);
+    }
+    try {
+      const failover = await api("/api/failover", null);
+      setFailoverLog(failover.events as Array<Record<string, unknown>>);
+    } catch {
+      setFailoverLog([]);
     }
     try {
       const registry = await api("/api/providers", null);
@@ -754,9 +797,20 @@ export default function LinkoApp() {
       const input =
         taskType === "image_resize"
           ? { imageDataUrl, targetWidth }
-          : { text };
+          : taskType === "image_compress"
+            ? { imageDataUrl, targetWidth, colorLevels }
+            : taskType === "text_transform" || taskType === "data_convert"
+              ? { text, operation }
+              : { text };
       const created = await api("/api/jobs", tokenRef.current, { taskType, input });
       const jobId = created.jobId as string;
+      if (created.status === "running") {
+        // فوترت من الرصيد الموحد وبدأت فورًا دون دفع U2A جديد
+        setMessage(ui[language].jobCreated);
+        setBusy(null);
+        void refresh();
+        return;
+      }
       const price = created.price as number;
       const purpose = created.purpose as string;
       const token = tokenRef.current;
@@ -1379,6 +1433,26 @@ export default function LinkoApp() {
     }
   }
 
+  // تنزيل نتيجة مهمة منتهية كملف JSON بمصادقة صاحبها
+  async function downloadJobResult(jobId: string) {
+    if (!tokenRef.current) return;
+    try {
+      const response = await fetch(`/api/jobs/${jobId}/result`, {
+        headers: { Authorization: `Bearer ${tokenRef.current}` },
+      });
+      if (!response.ok) throw new Error(`http_${response.status}`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `linko-job-${jobId}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "download_failed");
+    }
+  }
+
   // رمز اقتران يربط وكيل المزود بحساب صاحبه
   async function createPairing() {
     if (!tokenRef.current) return;
@@ -1415,6 +1489,8 @@ export default function LinkoApp() {
     [t.serversRunning, stats?.servers_running ?? null],
     [t.storageObjectsStat, stats?.storage_objects ?? null],
     [t.shardsStoredStat, stats?.shards_stored ?? null],
+    [t.failoverEvents, stats?.failover_events ?? null],
+    [t.computeBilled, stats?.compute_billed_pi ?? null],
   ];
 
   return (
@@ -1840,6 +1916,28 @@ export default function LinkoApp() {
                 ))}
               </ul>
             )}
+            <h2 className="sectionTitle">{t.catFailover}</h2>
+            {failoverLog.length === 0 ? (
+              <p className="note">{t.noFailover}</p>
+            ) : (
+              <ul className="jobList">
+                {failoverLog.map((entry, index) => (
+                  <li key={index}>
+                    <span dir="ltr">
+                      {String(entry.service)} · {String(entry.eventType)}
+                      {entry.entityId ? ` · ${String(entry.entityId).slice(0, 18)}` : ""}
+                      {` · ${String(entry.createdAt ?? "")}`}
+                    </span>
+                    {entry.detail && typeof entry.detail === "object" && Object.keys(entry.detail as object).length > 0 ? (
+                      <>
+                        <br />
+                        <span dir="ltr">{JSON.stringify(entry.detail)}</span>
+                      </>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
             <h2 className="sectionTitle">{t.catPlacement}</h2>
             {placementLog.length === 0 ? (
               <p className="note">{t.noPlacement}</p>
@@ -1869,11 +1967,15 @@ export default function LinkoApp() {
         {tab === "compute" && (
           <div className="panel">
             <h2 className="sectionTitle">{t.catTasks}</h2>
+            <p className="note">{t.computeNote}</p>
             <div className="chips" role="radiogroup" aria-label={t.taskType}>
               {([
                 ["word_count", t.wordCount],
                 ["sha256_lines", t.shaLines],
                 ["image_resize", t.imageResize],
+                ["image_compress", t.imageCompress],
+                ["text_transform", t.textTransform],
+                ["data_convert", t.dataConvert],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
@@ -1881,19 +1983,54 @@ export default function LinkoApp() {
                   role="radio"
                   aria-checked={taskType === key}
                   className={taskType === key ? "chip active" : "chip"}
-                  onClick={() => setTaskType(key)}
+                  onClick={() => {
+                    setTaskType(key);
+                    if (key === "text_transform") setOperation("uppercase");
+                    if (key === "data_convert") setOperation("base64_encode");
+                  }}
                 >
                   {label}
                 </button>
               ))}
             </div>
-            {taskType === "image_resize" ? (
+            {(taskType === "text_transform" || taskType === "data_convert") && (
+              <div className="chips" role="radiogroup" aria-label={t.operation}>
+                {(taskType === "text_transform"
+                  ? ["uppercase", "lowercase", "trim_lines", "sort_lines"]
+                  : ["base64_encode", "base64_decode", "hex_encode", "csv_to_json"]
+                ).map((op) => (
+                  <button
+                    key={op}
+                    type="button"
+                    role="radio"
+                    aria-checked={operation === op}
+                    className={operation === op ? "chip active" : "chip"}
+                    onClick={() => setOperation(op)}
+                  >
+                    <span dir="ltr">{op}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {taskType === "image_resize" || taskType === "image_compress" ? (
               <>
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   onChange={(e) => onImageFile(e.target.files?.[0])}
                 />
+                {taskType === "image_compress" && (
+                  <label>
+                    {t.colorLevels}
+                    <input
+                      type="number"
+                      min={4}
+                      max={64}
+                      value={colorLevels}
+                      onChange={(e) => setColorLevels(Number(e.target.value))}
+                    />
+                  </label>
+                )}
                 <label>
                   {t.targetWidth}
                   <input
@@ -1925,7 +2062,7 @@ export default function LinkoApp() {
               disabled={!username || busy !== null}
               onClick={() => void createAndPay()}
             >
-              {t.createPay}
+              {t.createBalance}
             </button>
             <h2 className="sectionTitle">{t.catMyJobs}</h2>
             {jobs.length === 0 ? (
@@ -1936,8 +2073,39 @@ export default function LinkoApp() {
                   <li key={job.id}>
                     <span dir="ltr">{job.task_type}</span> — {job.status} —{" "}
                     <span dir="ltr">{job.price} Pi</span>
+                    {(job.refund_pi ?? 0) > 0 && (
+                      <>
+                        {" "}— {t.refunded}: <span dir="ltr">{job.refund_pi} Pi</span>
+                      </>
+                    )}
+                    <div
+                      className="progressBar"
+                      role="progressbar"
+                      aria-valuenow={job.progressPercent ?? 0}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label={t.progress}
+                    >
+                      <span style={{ width: `${job.progressPercent ?? 0}%` }} />
+                    </div>
+                    <span dir="ltr">
+                      {t.progress}: {job.acceptedMicros ?? 0}/{job.totalMicros ?? 0}
+                      {` (${job.progressPercent ?? 0}%)`}
+                    </span>
                     {job.result != null && (
                       <pre dir="ltr">{JSON.stringify(job.result, null, 2)}</pre>
+                    )}
+                    {(job.status === "completed" || job.status === "failed") && (
+                      <>
+                        <br />
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={() => void downloadJobResult(job.id)}
+                        >
+                          {t.downloadResult}
+                        </button>
+                      </>
                     )}
                   </li>
                 ))}

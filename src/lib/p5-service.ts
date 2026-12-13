@@ -3,6 +3,7 @@
 import { randomBytes, randomInt } from "node:crypto";
 import type { Pool } from "pg";
 import { isMissingTable, recordNonce, verifyEnvelope, PROVIDER_TTL_SECONDS } from "./p2-service";
+import { logFailover } from "./failover-log";
 import type { SignedEnvelope } from "./p2-logic";
 import { DEFAULT_PLANS, parseWeights, scoreNode, type NodeCandidate } from "./p3-logic";
 import {
@@ -123,7 +124,12 @@ async function candidates(db: Pool): Promise<StorageCandidate[]> {
 }
 
 // توظيف شظية واحدة على أفضل مزود لا يحمل شظية أخرى من الكائن نفسه
-async function placeShard(db: Pool, shardId: string, objectId: string): Promise<boolean> {
+async function placeShard(
+  db: Pool,
+  shardId: string,
+  objectId: string,
+  excludeProviderId?: string,
+): Promise<boolean> {
   const holders = await db.query<{ provider_id: string; region: string | null; owner_pi_uid: string | null }>(
     `select s.provider_id, p.region, p.owner_pi_uid
      from storage_shards s left join providers p on p.id = s.provider_id
@@ -132,6 +138,7 @@ async function placeShard(db: Pool, shardId: string, objectId: string): Promise<
     [objectId, shardId],
   );
   const exclude = new Set(holders.rows.map((r) => r.provider_id));
+  if (excludeProviderId) exclude.add(excludeProviderId);
   const used = holders.rows.map((r) => ({ region: r.region, ownerId: r.owner_pi_uid }));
   const [providerId] = selectShardProviders(await candidates(db), 1, exclude, used);
   if (!providerId) {
@@ -381,7 +388,13 @@ async function failShard(db: Pool, shardId: string, providerId: string): Promise
      where id = $1 returning object_id`,
     [shardId],
   );
-  if (shard.rows[0]) await placeShard(db, shardId, shard.rows[0].object_id);
+  if (shard.rows[0]) {
+    const placed = await placeShard(db, shardId, shard.rows[0].object_id, providerId);
+    await logFailover(db, "storage", shardId, "shard_repair", {
+      fromProviderId: providerId,
+      replaced: placed,
+    });
+  }
 }
 
 // تسوية: انتهاء تحديات، توظيف شظايا غير موضوعة، وإصدار تحديات عشوائية دورية
@@ -394,6 +407,28 @@ export async function settleStorage(db: Pool): Promise<void> {
   );
   for (const challenge of expired.rows) {
     await failShard(db, challenge.shard_id, challenge.provider_id);
+  }
+  // شظية مسندة لمزود مات أو تأخر تأكيدها: إصلاح دون عقوبة سمعة
+  const staleAssigned = await db.query<{ id: string; object_id: string; provider_id: string }>(
+    `select s.id, s.object_id, s.provider_id from storage_shards s
+     join providers pr on pr.id = s.provider_id
+     where s.status = 'assigned'
+       and (pr.status = 'quarantined'
+            or pr.last_announce_at < now() - ($1 || ' seconds')::interval
+            or s.assigned_at < now() - interval '10 minutes')
+     order by s.assigned_at limit 32`,
+    [String(PROVIDER_TTL_SECONDS)],
+  );
+  for (const shard of staleAssigned.rows) {
+    await db.query(
+      "update storage_shards set status = 'lost', repairs = repairs + 1 where id = $1",
+      [shard.id],
+    );
+    const placed = await placeShard(db, shard.id, shard.object_id, shard.provider_id);
+    await logFailover(db, "storage", shard.id, "assigned_shard_repair", {
+      fromProviderId: shard.provider_id,
+      replaced: placed,
+    });
   }
   const unplaced = await db.query<{ id: string; object_id: string }>(
     "select id, object_id from storage_shards where status in ('unplaced', 'lost') order by created_at limit 32",

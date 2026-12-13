@@ -2,6 +2,7 @@
 
 import type { Pool, PoolClient } from "pg";
 import { autoPayout } from "./a2u";
+import { logFailover } from "./failover-log";
 import { NODE_TTL_SECONDS } from "./compute-logic";
 import { getServerConfig, RENTAL_PURPOSE } from "./config";
 import {
@@ -205,11 +206,14 @@ export async function activateRental(
     const row = await client.query<{
       status: string;
       worker_uid: string;
+      requester_uid: string;
       duration_minutes: number;
+      price_per_minute: string;
       node_online: boolean;
       busy: boolean;
     }>(
-      `select s.status, s.worker_uid, s.duration_minutes,
+      `select s.status, s.worker_uid, s.requester_uid, s.duration_minutes,
+              s.price_per_minute,
               exists (
                 select 1 from nodes n where n.pi_uid = s.worker_uid
                   and n.status = 'online'
@@ -232,6 +236,50 @@ export async function activateRental(
       return session.status;
     }
     if (!session.node_online || session.busy) {
+      // إعادة توظيف أوتوماتيكية: عقدة متاحة أخرى بسعر لا يتجاوز المحجوز
+      const alternatives = await listAvailableNodes(db, session.requester_uid)
+        .catch(() => []);
+      const replacement = alternatives.find(
+        (node) =>
+          node.workerUid !== session.worker_uid &&
+          node.pricePerMinute <= Number(session.price_per_minute),
+      );
+      if (replacement) {
+        await client.query(
+          `update rental_sessions set worker_uid = $2, node_id = $3,
+             specs_snapshot = $4::jsonb, updated_at = now()
+           where id = $1 and status = 'pending_payment'`,
+          [
+            rentalId,
+            replacement.workerUid,
+            replacement.nodeId,
+            JSON.stringify({
+              capabilities: replacement.capabilities,
+              performance: replacement.performance,
+              reassignedFrom: session.worker_uid,
+            }),
+          ],
+        );
+        await rentalEvent(client, rentalId, "reassigned", {
+          toWorkerUid: replacement.workerUid,
+        });
+        await logFailover(client, "rentals", rentalId, "activation_reassigned", {
+          fromWorkerUid: session.worker_uid,
+          toWorkerUid: replacement.workerUid,
+        });
+        // تفعيل فوري على العقدة البديلة بنفس الدفع المحجوز
+        await client.query(
+          `update rental_sessions set status = 'active', escrow_status = 'held',
+             payment_id = $2, started_at = now(),
+             ends_at = now() + (duration_minutes || ' minutes')::interval,
+             last_heartbeat_at = now(), heartbeats = 1, updated_at = now()
+           where id = $1`,
+          [rentalId, paymentId],
+        );
+        await rentalEvent(client, rentalId, "activated");
+        await client.query("commit");
+        return "active";
+      }
       await client.query(
         `update rental_sessions set status = 'failed', escrow_status = 'held',
            payment_id = $2, failure_reason = 'node_unavailable_at_activation',
@@ -239,6 +287,7 @@ export async function activateRental(
         [rentalId, paymentId],
       );
       await rentalEvent(client, rentalId, "activation_failed");
+      await logFailover(client, "rentals", rentalId, "activation_node_unavailable", {});
       await client.query("commit");
       await settleRentals(db).catch(() => undefined);
       return "failed";
@@ -459,6 +508,12 @@ export async function settleRentals(db: Pool): Promise<number> {
       client.release();
     }
     settled += 1;
+    if (decision.action === "refund" || decision.action === "partial") {
+      await logFailover(db, "rentals", row.id, `settled_${decision.action}`, {
+        refundPi: refundAmount,
+        workerPi: workerAmount,
+      });
+    }
     // صرف أوتوماتيكي للعامل واسترداد أوتوماتيكي للطالب دون أي زر
     if (workerAmount > 0) await autoPayout(db, row.worker_uid);
     if (refundAmount > 0) {

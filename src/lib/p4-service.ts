@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { isMissingTable, recordNonce, verifyEnvelope, PROVIDER_TTL_SECONDS } from "./p2-service";
+import { logFailover } from "./failover-log";
 import type { SignedEnvelope } from "./p2-logic";
 import {
   ATTEMPT_LEASE_SECONDS,
@@ -311,12 +312,18 @@ export async function settleInvocations(db: Pool): Promise<void> {
         needed - Number(active.rows[0].count),
         99,
       );
+      await logFailover(db, "functions", invocationId, "attempt_timeout_reassigned", {
+        assigned,
+      });
       if (assigned === 0 && Number(active.rows[0].count) === 0) {
         await db.query(
           "update invocations set status = 'failed', failure_reason = 'nodes_timed_out', completed_at = now() where id = $1 and status = 'running'",
           [invocationId],
         );
         await refundInvocation(db, invocationId);
+        await logFailover(db, "functions", invocationId, "invocation_failed_refund", {
+          reason: "nodes_timed_out",
+        });
       }
     }
   }
@@ -454,6 +461,13 @@ export async function agentFunctionResult(db: Pool, publicKey: unknown, envelope
           [invocationId],
         );
         await refundInvocation(db, invocationId);
+        await logFailover(db, "functions", invocationId, "invocation_failed_refund", {
+          reason: "execution_failed",
+        });
+      } else {
+        await logFailover(db, "functions", invocationId, "execution_failed_reassigned", {
+          assigned,
+        });
       }
     }
   } else {

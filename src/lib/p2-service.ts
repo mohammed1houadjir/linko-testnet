@@ -2,6 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { Pool } from "pg";
+import { logFailover } from "./failover-log";
 import {
   benchmarkScore,
   canonicalJson,
@@ -206,15 +207,24 @@ export async function agentTasks(db: Pool, publicKey: unknown, envelope: SignedE
   if (!(await recordNonce(db, verified.providerId, envelope.nonce))) {
     return { error: "replayed_nonce", status: 401 };
   }
+  await settleCdn(db).catch(() => undefined);
+  // نسختان حيتان لكل أصل تكفيان؛ الأقل نسخًا أولًا حتى لا تتكدس النسخ عند عقدة واحدة
   const rows = await db.query<{ cid: string; size_bytes: number }>(
-    `select a.cid, a.size_bytes from assets_cid a
+    `select a.cid, a.size_bytes,
+       (select count(*) from cdn_cache c join providers pr on pr.id = c.provider_id
+         where c.cid = a.cid and pr.status = 'online'
+           and pr.last_announce_at > now() - ($2 || ' seconds')::interval) as live_copies
+     from assets_cid a
      where not exists (
        select 1 from cdn_cache c where c.provider_id = $1 and c.cid = a.cid
      )
-     order by a.created_at desc limit 10`,
-    [verified.providerId],
+     order by live_copies asc, a.created_at desc limit 10`,
+    [verified.providerId, String(PROVIDER_TTL_SECONDS)],
   );
-  return { tasks: rows.rows.map((r) => ({ cid: r.cid, size: r.size_bytes })) };
+  const needed = rows.rows.filter(
+    (r) => Number((r as { live_copies?: number }).live_copies ?? 0) < 2,
+  );
+  return { tasks: needed.map((r) => ({ cid: r.cid, size: r.size_bytes })) };
 }
 
 // إيصال موقّع عن تخزين أصل أو تقديمه؛ يبني hit rate وbandwidth الحقيقيين
@@ -459,5 +469,27 @@ export async function p2Stats(db: Pool) {
   } catch (error) {
     if (isMissingTable(error)) return null;
     throw error;
+  }
+}
+
+// تجاوز CDN: نسخ عقد ميتة أو محظورة تخرج من السجل فتُعاد تخزين أصولها عند عقد حية
+export async function settleCdn(db: Pool): Promise<void> {
+  if (!(await p2Ready(db))) return;
+  const stale = await db.query<{ provider_id: string; cid: string }>(
+    `delete from cdn_cache c using providers pr
+     where pr.id = c.provider_id
+       and (pr.status = 'quarantined'
+            or pr.last_announce_at < now() - ($1 || ' seconds')::interval)
+     returning c.provider_id, c.cid`,
+    [String(PROVIDER_TTL_SECONDS)],
+  );
+  const byProvider = new Map<string, number>();
+  for (const row of stale.rows) {
+    byProvider.set(row.provider_id, (byProvider.get(row.provider_id) ?? 0) + 1);
+  }
+  for (const [providerId, count] of byProvider) {
+    await logFailover(db, "cdn", providerId, "stale_copies_recache", {
+      assets: count,
+    });
   }
 }

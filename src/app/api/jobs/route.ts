@@ -39,14 +39,17 @@ export async function POST(request: Request) {
       body.input,
       config.jobPrice,
     );
-    if ("error" in created) return errorResponse(422, created.error);
+    if ("error" in created) {
+      return errorResponse(created.status ?? 422, created.error);
+    }
     return NextResponse.json({
       ok: true,
       jobId: created.jobId,
       microCount: created.microCount,
       price: config.jobPrice,
       purpose: JOB_PURPOSE,
-      status: "pending_payment",
+      status: created.status,
+      billedFromBalance: created.billedFromBalance,
     });
   } catch (error) {
     return errorResponse(piErrorStatus(error), piErrorMessage(error));

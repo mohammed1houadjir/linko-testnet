@@ -204,3 +204,7 @@ button:focus-visible {
 }
 .tabs::-webkit-scrollbar { display: none; }
 .tab { flex: 1 0 auto; padding: 0 14px; white-space: nowrap; }
+
+/* شريط تقدم حقيقي لمهام الحوسبة من عدّادات قاعدة البيانات */
+.progressBar { height: 10px; margin: 8px 0; border-radius: 999px; overflow: hidden; background: rgba(255,255,255,.12); }
+.progressBar span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #7c3aed, #06b6d4); transition: width .4s ease; }
