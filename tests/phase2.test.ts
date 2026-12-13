@@ -126,3 +126,14 @@ describe("المكافآت والبصمات ودفع المهمة", () => {
     ).toBe(false);
   });
 });
+
+import { shouldAutoPayout } from "../src/lib/a2u";
+
+describe("الصرف الأوتوماتيكي A2U", () => {
+  it("يصرف فقط عند بلوغ الحد الأدنى ووجود البذرة", () => {
+    expect(shouldAutoPayout(0.04, 0.01, true)).toBe(true);
+    expect(shouldAutoPayout(0.005, 0.01, true)).toBe(false);
+    expect(shouldAutoPayout(0.04, 0.01, false)).toBe(false);
+    expect(shouldAutoPayout(0, 0.01, true)).toBe(false);
+  });
+});
