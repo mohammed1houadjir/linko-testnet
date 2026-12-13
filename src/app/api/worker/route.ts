@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { isValidResultHash } from "@/lib/compute-logic";
 import { claimMicroJob, registerNode, submitResult } from "@/lib/compute-service";
+import { autoPayout } from "@/lib/a2u";
 import { getPool } from "@/lib/db";
 import {
   enforceRateLimit,
@@ -39,7 +40,9 @@ export async function POST(request: Request) {
     if (body.action === "register") {
       const label = typeof body.label === "string" ? body.label : "worker";
       const node = await registerNode(db, user.uid, label);
-      return NextResponse.json({ ok: true, node });
+      // صرف أوتوماتيكي لأي مستحقات سابقة بلغت الحد الأدنى عند بدء العقدة
+      const payout = await autoPayout(db, user.uid);
+      return NextResponse.json({ ok: true, node, payout });
     }
     if (body.action === "claim") {
       await registerNode(db, user.uid, "worker");
@@ -63,7 +66,12 @@ export async function POST(request: Request) {
         body.resultHash,
       );
       if ("error" in outcome) return errorResponse(422, outcome.error);
-      return NextResponse.json({ ok: true, ...outcome });
+      // صرف أوتوماتيكي للفائزين فور قبول النتيجة دون أي زر
+      const payouts =
+        outcome.status === "accepted" && outcome.winners
+          ? await Promise.all(outcome.winners.map((uid) => autoPayout(db, uid)))
+          : [];
+      return NextResponse.json({ ok: true, ...outcome, payouts });
     }
     return errorResponse(400, "invalid_worker_action");
   } catch (error) {
