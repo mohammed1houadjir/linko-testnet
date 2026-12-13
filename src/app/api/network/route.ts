@@ -2,6 +2,7 @@
 
 import { NextResponse } from "next/server";
 import { networkStats } from "@/lib/compute-service";
+import { settleRentals } from "@/lib/rental-service";
 import { getPool } from "@/lib/db";
 import { enforceRateLimit, errorResponse } from "@/lib/http";
 
@@ -14,6 +15,8 @@ export async function GET(request: Request) {
   const db = getPool();
   if (!db) return errorResponse(503, "server_not_configured");
   try {
+    // تسوية جلسات الكراء أوتوماتيكيًا عند كل قراءة لوحة
+    await settleRentals(db).catch(() => undefined);
     return NextResponse.json({ ok: true, stats: await networkStats(db) });
   } catch {
     // قبل تشغيل ترحيل المرحلة الثانية تبقى اللوحة صادقة برسالة عدم الجاهزية
