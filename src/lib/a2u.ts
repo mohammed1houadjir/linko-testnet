@@ -9,6 +9,20 @@ export type PayoutOutcome =
   | { status: "below_minimum"; amount: number; minimum: number }
   | { status: "failed"; amount: number; error: string };
 
+// قرار الصرف الأوتوماتيكي: يُصرف فقط عند بلوغ الحد الأدنى ووجود بذرة المحفظة
+export function shouldAutoPayout(amount: number, minimum: number, hasSeed: boolean): boolean {
+  return hasSeed && amount >= minimum && amount > 0;
+}
+
+// صرف أوتوماتيكي آمن: لا يرمي أبدًا حتى لا يكسر قبول النتيجة، والحجز يمنع الازدواج
+export async function autoPayout(db: Pool, piUid: string): Promise<PayoutOutcome | null> {
+  try {
+    return await requestPayout(db, piUid);
+  } catch {
+    return null;
+  }
+}
+
 // طلب صرف المستحقات المجموعة: بلا بذرة تبقى pending بصدق دون تزييف دفع
 export async function requestPayout(
   db: Pool,
