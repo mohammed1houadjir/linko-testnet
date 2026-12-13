@@ -45,6 +45,12 @@ export interface ServerConfig {
   // حدود شحن الرصيد الموحد التي يفرضها الخادم على مبلغ يختاره المستخدم
   topupMin: number;
   topupMax: number;
+  // سر نداء cron للتسوية الدورية، خادمي فقط
+  cronSecret: string | null;
+  // حد توقف SLA بالثواني قبل الاسترداد الأوتوماتيكي الإضافي
+  slaDowntimeThresholdSeconds: number;
+  // ساعات فترة اختبار المزود الجديد قبل إمكان التخرج
+  probationMinHours: number;
 }
 
 // قراءة إعدادات الخادم دون كشف أي سر للعميل
@@ -62,6 +68,15 @@ export function getServerConfig(
     appWalletSeed: env.PI_APP_WALLET_SEED?.trim() || null,
     topupMin: env.PI_TOPUP_MIN ? (parsePhase1Amount(env.PI_TOPUP_MIN) ?? 0.01) : 0.01,
     topupMax: env.PI_TOPUP_MAX ? (parsePhase1Amount(env.PI_TOPUP_MAX) ?? 100) : 100,
+    cronSecret: env.CRON_SECRET?.trim() || null,
+    slaDowntimeThresholdSeconds: Math.max(
+      60,
+      Number(env.LINKO_SLA_DOWNTIME_THRESHOLD_SECONDS ?? 900) || 900,
+    ),
+    probationMinHours: Math.max(
+      1,
+      Number(env.LINKO_PROBATION_MIN_HOURS ?? 24) || 24,
+    ),
   };
 }
 

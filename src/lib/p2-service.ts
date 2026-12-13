@@ -12,6 +12,7 @@ import {
   verifyAgentSignature,
   type SignedEnvelope,
 } from "./p2-logic";
+import { checkQuota } from "./p7-service";
 
 // عقدة مزود متاحة إن أعلنت خلال 90 ثانية (إعلان كل 30)
 export const PROVIDER_TTL_SECONDS = 90;
@@ -299,6 +300,9 @@ export async function publishSite(
   clientPublicKey: unknown,
   assets: unknown,
 ) {
+  if (!(await checkQuota(db, "sites", ownerUid).catch(() => true))) {
+    return { error: "quota_exceeded", status: 429 };
+  }
   const entries = validateManifest(manifest);
   if (!entries) return { error: "invalid_manifest", status: 400 };
   if (typeof signatureBase64 !== "string" || !clientPublicKey || typeof clientPublicKey !== "object") {

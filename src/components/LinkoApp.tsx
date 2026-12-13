@@ -106,7 +106,7 @@ interface Profile {
 const ui = {
   ar: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P6: حوسبة دفعية موثقة وتجاوز فشل لكل الخدمات",
+    phase: "P7: تسوية A2U وسجل شفافية Merkle وتدقيق",
     home: "الرئيسية",
     deploy: "نشر",
     servers: "خوادم",
@@ -310,11 +310,26 @@ const ui = {
     pricePerMb: "سعر الميغابايت Pi من الخادم",
     p5Migration: "التخزين غير متاح حتى تشغيل ترحيل P5 في قاعدة البيانات.",
     storageObjectsStat: "كائنات تخزين",
+    catAudit: "جذور Merkle المنشورة علنًا",
+    auditNote: "كل حقبة ساعية تجمع إيصالات حقيقية في شجرة Merkle. الجذور منشورة على نقطة عامة؛ لا تُثبت في مذكرة معاملة Pi لأن الوثائق الرسمية لا تسمح بذلك.",
+    noRoots: "لا جذور منشورة بعد. الفراغ حقيقي حتى تكتمل أول حقبة ويُشغّل ترحيل P7.",
+    receiptKey: "مفتاح الإيصال للتحقق من برهانه",
+    verifyProof: "جلب البرهان والتحقق منه",
+    proofValid: "برهان صالح: الإيصال داخل الجذر المنشور.",
+    proofInvalid: "برهان غير صالح أو إيصال غير موجود.",
+    catAbuse: "إبلاغ عن إساءة",
+    abuseCategory: "تصنيف البلاغ",
+    abuseDescription: "وصف البلاغ",
+    sendAbuse: "إرسال البلاغ",
+    abuseSent: "أُرسل البلاغ وسُجل للمراجعة.",
+    auditEpochs: "حقب مدققة",
+    refundsTotal: "استردادات Pi",
+    earningsHeld: "أرباح محجوزة Pi",
     shardsStoredStat: "شظايا مخزنة على العقد",
   },
   en: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P6: verified batch compute and failover for all services",
+    phase: "P7: A2U settlement, Merkle transparency ledger and audit",
     home: "Home",
     deploy: "Deploy",
     servers: "Servers",
@@ -519,6 +534,21 @@ const ui = {
     p5Migration: "Storage is unavailable until the P5 migration runs.",
     storageObjectsStat: "Storage objects",
     shardsStoredStat: "Shards stored on nodes",
+    catAudit: "Publicly published Merkle roots",
+    auditNote: "Each hourly epoch aggregates real receipts into a Merkle tree. Roots are published on a public endpoint; they are not anchored in a Pi transaction memo because official docs do not allow that claim.",
+    noRoots: "No roots published yet. This is real until the first epoch completes and the P7 migration runs.",
+    receiptKey: "Receipt key to verify its proof",
+    verifyProof: "Fetch and verify proof",
+    proofValid: "Valid proof: the receipt is inside the published root.",
+    proofInvalid: "Invalid proof or receipt not found.",
+    catAbuse: "Report abuse",
+    abuseCategory: "Report category",
+    abuseDescription: "Report description",
+    sendAbuse: "Send report",
+    abuseSent: "Report sent and recorded for review.",
+    auditEpochs: "Audited epochs",
+    refundsTotal: "Refunds Pi",
+    earningsHeld: "Held earnings Pi",
   },
 } as const;
 
@@ -572,6 +602,11 @@ export default function LinkoApp() {
   const [operation, setOperation] = useState("uppercase");
   const [colorLevels, setColorLevels] = useState(16);
   const [failoverLog, setFailoverLog] = useState<Array<Record<string, unknown>>>([]);
+  const [auditRoots, setAuditRoots] = useState<Array<Record<string, unknown>>>([]);
+  const [receiptKey, setReceiptKey] = useState("");
+  const [proofResult, setProofResult] = useState<string | null>(null);
+  const [abuseCategory, setAbuseCategory] = useState("abuse");
+  const [abuseDescription, setAbuseDescription] = useState("");
   const [availableNodes, setAvailableNodes] = useState<AvailableNode[]>([]);
   const [rentals, setRentals] = useState<Rental[]>([]);
   const [rentalDuration, setRentalDuration] = useState(15);
@@ -658,6 +693,12 @@ export default function LinkoApp() {
       setFailoverLog(failover.events as Array<Record<string, unknown>>);
     } catch {
       setFailoverLog([]);
+    }
+    try {
+      const audit = await api("/api/audit", null);
+      setAuditRoots(audit.roots as Array<Record<string, unknown>>);
+    } catch {
+      setAuditRoots([]);
     }
     try {
       const registry = await api("/api/providers", null);
@@ -1092,6 +1133,39 @@ export default function LinkoApp() {
       await refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "payout_failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // جلب برهان إيصال من API العام والتحقق المعروض من الخادم
+  async function verifyReceiptProof() {
+    setBusy("audit");
+    setProofResult(null);
+    try {
+      const data = await api(`/api/audit?receiptKey=${encodeURIComponent(receiptKey.trim())}`, null);
+      setProofResult(data.valid === true ? t.proofValid : t.proofInvalid);
+    } catch {
+      setProofResult(t.proofInvalid);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // إرسال بلاغ إساءة بمصادقة Pi
+  async function sendAbuseReport() {
+    if (!tokenRef.current) return;
+    setBusy("abuse");
+    setError(null);
+    try {
+      await api("/api/abuse", tokenRef.current, {
+        category: abuseCategory,
+        description: abuseDescription.trim(),
+      });
+      setMessage(t.abuseSent);
+      setAbuseDescription("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "abuse_report_failed");
     } finally {
       setBusy(null);
     }
@@ -1673,12 +1747,46 @@ export default function LinkoApp() {
 
         {tab === "audit" && (
           <div className="panel">
-            <h2 className="sectionTitle">
-              {t.audit}
-              {" — "}
-              {t.comingSoon}
-            </h2>
-            <p className="note">{t.comingNote}</p>
+            <h2 className="sectionTitle">{t.catAudit}</h2>
+            <p className="note">{t.auditNote}</p>
+            <div className="statsGrid">
+              <div className="statCard"><strong dir="ltr">{stats ? stats.audit_epochs ?? 0 : "…"}</strong><span>{t.auditEpochs}</span></div>
+              <div className="statCard"><strong dir="ltr">{stats ? stats.refunds_total_pi ?? 0 : "…"}</strong><span>{t.refundsTotal}</span></div>
+              <div className="statCard"><strong dir="ltr">{stats ? stats.earnings_held_pi ?? 0 : "…"}</strong><span>{t.earningsHeld}</span></div>
+            </div>
+            {auditRoots.length === 0 && <p className="note">{t.noRoots}</p>}
+            <ul className="list">
+              {auditRoots.map((root) => (
+                <li key={String(root.epochStart)}>
+                  <span dir="ltr">{String(root.epochStart)}</span>
+                  {" · "}{String(root.receiptCount)}
+                  <br /><code dir="ltr">{String(root.merkleRoot)}</code>
+                </li>
+              ))}
+            </ul>
+            <label>{t.receiptKey}
+              <input value={receiptKey} onChange={(e) => setReceiptKey(e.target.value)} dir="ltr" />
+            </label>
+            <button type="button" className="primary accent" disabled={busy !== null || !receiptKey.trim()} onClick={() => void verifyReceiptProof()}>
+              {t.verifyProof}
+            </button>
+            {proofResult && <p className="note">{proofResult}</p>}
+            <h2 className="sectionTitle">{t.catAbuse}</h2>
+            <label>{t.abuseCategory}
+              <select value={abuseCategory} onChange={(e) => setAbuseCategory(e.target.value)}>
+                <option value="mining">mining</option>
+                <option value="spam">spam</option>
+                <option value="illegal_content">illegal_content</option>
+                <option value="abuse">abuse</option>
+                <option value="other">other</option>
+              </select>
+            </label>
+            <label>{t.abuseDescription}
+              <textarea value={abuseDescription} onChange={(e) => setAbuseDescription(e.target.value)} rows={3} />
+            </label>
+            <button type="button" className="primary" disabled={!username || busy !== null || abuseDescription.trim().length < 3} onClick={() => void sendAbuseReport()}>
+              {t.sendAbuse}
+            </button>
           </div>
         )}
 

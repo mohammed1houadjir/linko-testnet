@@ -122,3 +122,18 @@ export async function cancelPiPayment(
     fetchFn,
   );
 }
+
+// جلب دفعات A2U غير المكتملة رسميًا لتسويتها عند الإقلاع وكل cron
+export async function fetchIncompleteServerPayments(
+  apiKey: string,
+  fetchFn: FetchFn = fetch,
+): Promise<PiPaymentDto[]> {
+  const data = await piRequest<{ incomplete_server_payments?: PiPaymentDto[] }>(
+    "/payments/incomplete_server_payments",
+    { headers: serverHeaders(apiKey) },
+    fetchFn,
+  );
+  return Array.isArray(data.incomplete_server_payments)
+    ? data.incomplete_server_payments
+    : [];
+}

@@ -25,6 +25,7 @@ import {
   storageChargePi,
   type StorageCandidate,
 } from "./p5-logic";
+import { checkQuota } from "./p7-service";
 
 export async function p5Ready(db: Pool): Promise<boolean> {
   try {
@@ -159,6 +160,9 @@ async function placeShard(
 export async function createBucket(db: Pool, ownerUid: string, name: unknown) {
   if (typeof name !== "string" || !BUCKET_RE.test(name)) {
     return { error: "invalid_bucket_name", status: 400 };
+  }
+  if (!(await checkQuota(db, "buckets", ownerUid).catch(() => true))) {
+    return { error: "quota_exceeded", status: 429 };
   }
   const row = await db.query<{ id: string }>(
     `insert into buckets (owner_pi_uid, name) values ($1, $2)

@@ -17,6 +17,8 @@ import {
   type NodeCandidate,
   type ServerPlan,
 } from "./p3-logic";
+import { checkQuota } from "./p7-service";
+import { detectAbuse } from "./p7-logic";
 
 export async function p3Ready(db: Pool): Promise<boolean> {
   try {
@@ -195,6 +197,12 @@ export async function createServer(db: Pool, ownerUid: string, input: Record<str
   if (!isValidServerName(input.name)) return { error: "invalid_server_name", status: 400 };
   const source = validateServerSource(input.sourceType, input.sourceRef);
   if (!source) return { error: "invalid_server_source", status: 400 };
+  if (detectAbuse(`${String(input.name ?? "")} ${String(input.sourceRef ?? "")}`)) {
+    return { error: "abuse_pattern_detected", status: 403 };
+  }
+  if (!(await checkQuota(db, "servers", ownerUid).catch(() => true))) {
+    return { error: "quota_exceeded", status: 429 };
+  }
   const envVars = sanitizeEnvVars(input.envVars);
   if (!envVars) return { error: "invalid_env_vars", status: 400 };
   const plans = await listPlans(db);

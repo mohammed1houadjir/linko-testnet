@@ -25,6 +25,8 @@ import { p2Stats } from "./p2-service";
 import { p3Stats } from "./p3-service";
 import { p4Stats } from "./p4-service";
 import { p5Stats } from "./p5-service";
+import { p7Stats } from "./p7-service";
+import { checkQuota } from "./p7-service";
 
 export const LEASE_SECONDS = 180;
 // مهمة جارية أطول من يوم دون حسم تُفشل قطعها الباقية ويُسترد نصيبها
@@ -73,6 +75,9 @@ export async function createJob(
 > {
   const validation = validateAndChunkJob(taskType, input);
   if (!validation.ok) return { error: validation.reason };
+  if (!(await checkQuota(db, "runningJobs", requesterUid).catch(() => true))) {
+    return { error: "quota_exceeded", status: 429 };
+  }
   const ready = await p6Ready(db).catch(() => false);
   const client = await db.connect();
   try {
@@ -1085,6 +1090,10 @@ export async function networkStats(db: Pool) {
         compute_billed_pi: 0,
         compute_refunded_pi: 0,
         provider_micros_accepted: 0,
+      }))),
+      ...(await p7Stats(db).catch(() => ({
+        audit_epochs: 0, audit_receipts: 0, refunds_total_pi: 0,
+        earnings_held_pi: 0, abuse_reports_open: 0, payouts_needs_reconcile: 0,
       }))),
     };
   } catch (error) {

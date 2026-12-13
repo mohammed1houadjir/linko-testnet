@@ -21,6 +21,8 @@ import {
   sanitizeLimits,
   type FunctionCandidate,
 } from "./p4-logic";
+import { checkQuota } from "./p7-service";
+import { detectAbuse } from "./p7-logic";
 
 export async function p4Ready(db: Pool): Promise<boolean> {
   try {
@@ -153,6 +155,12 @@ export async function createFunction(db: Pool, ownerUid: string, body: Record<st
   const sourceType = body.sourceType === "wasm" ? "wasm" : "js";
   const allowlist = sanitizeAllowlist(body.fetchAllowlist);
   if (!allowlist) return { error: "invalid_allowlist", status: 400 };
+  if (typeof body.source === "string" && detectAbuse(body.source)) {
+    return { error: "abuse_pattern_detected", status: 403 };
+  }
+  if (!(await checkQuota(db, "functions", ownerUid).catch(() => true))) {
+    return { error: "quota_exceeded", status: 429 };
+  }
   const limits = sanitizeLimits(body.cpuMs, body.memoryMb);
   let source: string | null = null;
   let wasm: Buffer | null = null;
