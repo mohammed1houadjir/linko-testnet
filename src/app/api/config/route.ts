@@ -19,7 +19,7 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     appName: "linko",
-    phase: 2,
+    phase: 3,
     sandbox: config.sandbox,
     amount: config.phase1Amount,
     purpose: PHASE1_PURPOSE,
