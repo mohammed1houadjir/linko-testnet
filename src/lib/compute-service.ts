@@ -12,6 +12,7 @@ import {
   sanitizeCapabilities,
   type NodeCapabilities,
 } from "./rental-logic";
+import { p2Stats } from "./p2-service";
 
 export const LEASE_SECONDS = 180;
 
@@ -498,18 +499,32 @@ export async function networkStats(db: Pool) {
            (select coalesce(sum(total_price), 0) from rental_sessions
              where escrow_status = 'held')::text as escrow_held`,
       );
-      return {
-        ...base,
-        ...Object.fromEntries(
+      Object.assign(
+        base,
+        Object.fromEntries(
           Object.entries(rentals.rows[0]).map(([key, value]) => [
             key,
             Number(value),
           ]),
         ),
-      };
+      );
     } catch {
-      return { ...base, rentals_active: 0, rentals_completed: 0, escrow_held: 0 };
+      Object.assign(base, { rentals_active: 0, rentals_completed: 0, escrow_held: 0 });
     }
+    // إحصاءات P2 الحية؛ قبل ترحيلها تبقى صفرًا صادقًا
+    const p2 = await p2Stats(db).catch(() => null);
+    return {
+      ...base,
+      providers_online: 0,
+      providers_total: 0,
+      sites_total: 0,
+      cdn_assets: 0,
+      cdn_bytes_served_by_nodes: 0,
+      cdn_node_hits: 0,
+      cdn_origin_serves: 0,
+      cdn_cached_copies: 0,
+      ...(p2 ?? {}),
+    };
   } catch (error) {
     await client.query("rollback");
     throw error;

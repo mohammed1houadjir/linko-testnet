@@ -100,7 +100,7 @@ interface Profile {
 const ui = {
   ar: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P1: سحابة لامركزية واحدة — رصيد موحد وحساب واحد ولوحة واحدة",
+    phase: "P2: وكيل مزود وسجل عقد وCDN موثق على شبكة Pi",
     home: "الرئيسية",
     deploy: "نشر",
     servers: "خوادم",
@@ -200,10 +200,32 @@ const ui = {
     rentalsActive: "جلسات كراء نشطة",
     escrowHeld: "محجوز Pi",
     mySpecs: "مواصفات عقدتي الحقيقية",
+    catRegistry: "سجل عقد المزودين الحقيقي",
+    catAgent: "وكيل المزود على جهازك أو خادمك",
+    pairingCode: "إنشاء رمز اقتران الوكيل",
+    installNote: "شغّل هذا الأمر على جهازك؛ يتصل الوكيل صادرًا فقط ويسجل نفسه أوتوماتيكيًا ويقيس أداءه الحقيقي.",
+    noProviders: "لا عقد مزودين مسجلة بعد. الفراغ حقيقي من قاعدة البيانات.",
+    benchmarkScore: "درجة القياس",
+    cachedAssets: "أصول مخزنة",
+    providersOnline: "عقد مزودين متاحة",
+    sitesTotal: "مواقع منشورة",
+    cdnAssets: "أصول CDN",
+    cdnHits: "تقديمات من العقد",
+    cdnOrigin: "تقديمات المنسق",
+    catPublishSite: "نشر موقع ثابت موثق",
+    siteSlug: "اسم الموقع (حروف صغيرة وأرقام وشرطات)",
+    siteFiles: "ملفات الموقع",
+    publishSite: "نشر الموقع وتوقيع manifest",
+    sitePublished: "نُشر الموقع؛ كل أصل معنون ببصمته والـmanifest موقعة بمفتاحك.",
+    mySites: "مواقعي المنشورة",
+    noSites: "لا مواقع منشورة بعد.",
+    verifySite: "التحقق من أصول الموقع",
+    siteVerified: "تحقق ناجح: كل أصل يطابق بصمته في manifest الموقعة.",
+    p2Migration: "خدمات P2 غير متاحة حتى تشغيل ترحيلها في قاعدة البيانات.",
   },
   en: {
     subtitle: "Decentralized Cloud, All in One",
-    phase: "P1: one decentralized cloud — one balance, one account, one dashboard",
+    phase: "P2: provider agent, node registry and verified CDN on Pi Network",
     home: "Home",
     deploy: "Deploy",
     servers: "Servers",
@@ -303,6 +325,28 @@ const ui = {
     rentalsActive: "Active rentals",
     escrowHeld: "Escrowed Pi",
     mySpecs: "My node real specs",
+    catRegistry: "Real provider node registry",
+    catAgent: "Provider agent on your device or server",
+    pairingCode: "Create agent pairing code",
+    installNote: "Run this on your device; the agent connects outbound only, self-registers automatically and measures its real performance.",
+    noProviders: "No provider nodes registered yet. This empty state is real database data.",
+    benchmarkScore: "Benchmark score",
+    cachedAssets: "Cached assets",
+    providersOnline: "Provider nodes online",
+    sitesTotal: "Published sites",
+    cdnAssets: "CDN assets",
+    cdnHits: "Node serves",
+    cdnOrigin: "Coordinator serves",
+    catPublishSite: "Publish a verified static site",
+    siteSlug: "Site name (lowercase letters, digits, dashes)",
+    siteFiles: "Site files",
+    publishSite: "Publish site and sign manifest",
+    sitePublished: "Site published; every asset is content-addressed and the manifest is signed with your key.",
+    mySites: "My published sites",
+    noSites: "No published sites yet.",
+    verifySite: "Verify site assets",
+    siteVerified: "Verified: every asset matches its hash in the signed manifest.",
+    p2Migration: "P2 services are unavailable until their database migration runs.",
   },
 } as const;
 
@@ -358,6 +402,12 @@ export default function LinkoApp() {
   const [rentalDuration, setRentalDuration] = useState(15);
   const [mySpecs, setMySpecs] = useState<Record<string, unknown> | null>(null);
   const [balanceInfo, setBalanceInfo] = useState<BalanceSummary | null>(null);
+  const [providers, setProviders] = useState<Array<Record<string, unknown>>>([]);
+  const [myProviders, setMyProviders] = useState<Array<Record<string, unknown>>>([]);
+  const [sites, setSites] = useState<Array<Record<string, unknown>>>([]);
+  const [pairing, setPairing] = useState<string | null>(null);
+  const [siteSlug, setSiteSlug] = useState("");
+  const [siteFiles, setSiteFiles] = useState<File[]>([]);
   const [topupAmount, setTopupAmount] = useState(0.1);
   const [working, setWorking] = useState(false);
   const [workerState, setWorkerState] = useState<"idle" | "waiting" | "busy">("idle");
@@ -395,6 +445,12 @@ export default function LinkoApp() {
     } catch {
       setStats(null);
     }
+    try {
+      const registry = await api("/api/providers", null);
+      setProviders(registry.providers as Array<Record<string, unknown>>);
+    } catch {
+      setProviders([]);
+    }
     if (tokenRef.current) {
       try {
         const [jobsData, me] = await Promise.all([
@@ -409,6 +465,17 @@ export default function LinkoApp() {
           setBalanceInfo(balanceData as unknown as BalanceSummary);
         } catch {
           setBalanceInfo(null);
+        }
+        try {
+          const [mine, mySites] = await Promise.all([
+            api("/api/providers?mine=1", tokenRef.current),
+            api("/api/sites", tokenRef.current),
+          ]);
+          setMyProviders(mine.providers as Array<Record<string, unknown>>);
+          setSites(mySites.sites as Array<Record<string, unknown>>);
+        } catch {
+          setMyProviders([]);
+          setSites([]);
         }
         try {
           const rentalData = await api("/api/rentals", tokenRef.current);
@@ -787,6 +854,110 @@ export default function LinkoApp() {
     reader.readAsDataURL(file);
   }
 
+
+  // تسلسل JSON حتمي مطابق للخادم لتوقيع manifest
+  function canonicalJson(value: unknown): string {
+    if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+
+  function toBase64(bytes: Uint8Array): string {
+    let binary = "";
+    bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+    return btoa(binary);
+  }
+
+  // نشر موقع: بصمة كل ملف، manifest موقعة بمفتاح يولد في المتصفح ولا يغادره خاصه
+  async function publishSite() {
+    if (!tokenRef.current || siteFiles.length === 0) return;
+    setBusy("site");
+    setError(null);
+    try {
+      const files = [];
+      const assets = [];
+      for (const file of siteFiles) {
+        const data = new Uint8Array(await file.arrayBuffer());
+        const digest = await crypto.subtle.digest("SHA-256", data);
+        const cid = [...new Uint8Array(digest)]
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+        const contentType = file.type || "application/octet-stream";
+        files.push({ path: file.name, cid, size: data.length, contentType });
+        assets.push({ path: file.name, dataBase64: toBase64(data) });
+      }
+      const manifest = { slug: siteSlug, files };
+      const pair = await crypto.subtle.generateKey(
+        { name: "ECDSA", namedCurve: "P-256" },
+        true,
+        ["sign", "verify"],
+      );
+      const signature = await crypto.subtle.sign(
+        { name: "ECDSA", hash: "SHA-256" },
+        pair.privateKey,
+        new TextEncoder().encode(canonicalJson(manifest)),
+      );
+      const clientPublicKey = await crypto.subtle.exportKey("jwk", pair.publicKey);
+      await api("/api/sites", tokenRef.current, {
+        slug: siteSlug,
+        manifest,
+        signature: toBase64(new Uint8Array(signature)),
+        clientPublicKey: clientPublicKey as unknown as Record<string, unknown>,
+        assets: assets as unknown as Record<string, unknown>,
+      });
+      setMessage(t.sitePublished);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "site_failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // التحقق عند العميل: جلب كل أصل ومطابقة بصمته مع manifest قبل قبوله
+  async function verifySite(slug: string) {
+    setBusy("verify");
+    setError(null);
+    try {
+      const data = await api(`/api/cdn/${slug}/manifest.json`, null);
+      const manifest = data.manifest as { files: Array<{ path: string; cid: string }> };
+      for (const file of manifest.files) {
+        const response = await fetch(`/api/cdn/${slug}/${file.path}`);
+        if (!response.ok) throw new Error("asset_fetch_failed");
+        const digest = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
+        const cid = [...new Uint8Array(digest)]
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+        if (cid !== file.cid) throw new Error("cid_mismatch");
+      }
+      setMessage(t.siteVerified);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "verify_failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // رمز اقتران يربط وكيل المزود بحساب صاحبه
+  async function createPairing() {
+    if (!tokenRef.current) return;
+    setBusy("pairing");
+    setError(null);
+    try {
+      const data = await api("/api/providers", tokenRef.current, {
+        action: "pairing_code",
+      });
+      setPairing(data.code as string);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "pairing_failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const statCards: Array<[string, number | null]> = [
     [t.jobs, stats?.jobs_total ?? null],
     [t.running, stats?.jobs_running ?? null],
@@ -798,6 +969,11 @@ export default function LinkoApp() {
     [t.pending, stats?.pending_total ?? null],
     [t.rentalsActive, stats?.rentals_active ?? null],
     [t.escrowHeld, stats?.escrow_held ?? null],
+    [t.providersOnline, stats?.providers_online ?? null],
+    [t.sitesTotal, stats?.sites_total ?? null],
+    [t.cdnAssets, stats?.cdn_assets ?? null],
+    [t.cdnHits, stats?.cdn_node_hits ?? null],
+    [t.cdnOrigin, stats?.cdn_origin_serves ?? null],
   ];
 
   return (
@@ -966,7 +1142,10 @@ export default function LinkoApp() {
             <button type="button" className="primary accent" onClick={() => setTab("compute")}>
               {t.compute}
             </button>
-            {[t.functions, t.sites, t.storage].map((label) => (
+            <button type="button" className="primary accent" onClick={() => setTab("sites")}>
+              {t.sites}
+            </button>
+            {[t.functions, t.storage].map((label) => (
               <button key={label} type="button" className="primary" disabled>
                 {label} — {t.comingSoon}
               </button>
@@ -974,14 +1153,70 @@ export default function LinkoApp() {
           </div>
         )}
 
-        {(tab === "functions" || tab === "sites" || tab === "storage" || tab === "audit") && (
+        {(tab === "functions" || tab === "storage" || tab === "audit") && (
           <div className="panel">
             <h2 className="sectionTitle">
-              {tab === "functions" ? t.functions : tab === "sites" ? t.sites : tab === "storage" ? t.storage : t.audit}
+              {tab === "functions" ? t.functions : tab === "storage" ? t.storage : t.audit}
               {" — "}
               {t.comingSoon}
             </h2>
             <p className="note">{t.comingNote}</p>
+          </div>
+        )}
+
+
+        {tab === "sites" && (
+          <div className="panel">
+            <h2 className="sectionTitle">{t.catPublishSite}</h2>
+            <label>
+              {t.siteSlug}
+              <input
+                dir="ltr"
+                value={siteSlug}
+                onChange={(e) => setSiteSlug(e.target.value.toLowerCase())}
+                placeholder="mysite"
+              />
+            </label>
+            <label>
+              {t.siteFiles}
+              <input
+                type="file"
+                multiple
+                onChange={(e) => setSiteFiles([...(e.target.files ?? [])])}
+              />
+            </label>
+            <button
+              type="button"
+              className="primary accent"
+              disabled={!username || busy !== null || siteFiles.length === 0 || !siteSlug}
+              onClick={() => void publishSite()}
+            >
+              {t.publishSite}
+            </button>
+            <h2 className="sectionTitle">{t.mySites}</h2>
+            {sites.length === 0 ? (
+              <p className="note">{t.noSites}</p>
+            ) : (
+              <ul className="jobList">
+                {sites.map((site) => (
+                  <li key={String(site.slug)}>
+                    <strong dir="ltr">{String(site.slug)}</strong> —{" "}
+                    <span dir="ltr">{String(site.assets)} assets · {String(site.bytes)} B</span>
+                    <br />
+                    <span dir="ltr">/api/cdn/{String(site.slug)}/manifest.json</span>
+                    <br />
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={busy !== null}
+                      onClick={() => void verifySite(String(site.slug))}
+                    >
+                      {t.verifySite}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
@@ -993,7 +1228,27 @@ export default function LinkoApp() {
                 <span>{label}</span>
               </div>
             ))}
-          </div></div>
+          </div>
+            <h2 className="sectionTitle">{t.catRegistry}</h2>
+            {providers.length === 0 ? (
+              <p className="note">{t.noProviders}</p>
+            ) : (
+              <ul className="jobList">
+                {providers.map((provider) => (
+                  <li key={String(provider.id)}>
+                    <strong dir="ltr">{String(provider.label)}</strong> —{" "}
+                    {provider.online ? "online" : "offline"}
+                    <br />
+                    <span dir="ltr">
+                      {t.benchmarkScore}: {String(provider.cpu_score ?? t.unavailable)} ·{" "}
+                      {t.cachedAssets}: {String(provider.cached_assets)} ·{" "}
+                      {t.reputation}: {String(provider.reputation)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
 
         {tab === "compute" && (
@@ -1220,6 +1475,34 @@ export default function LinkoApp() {
                   <span>{t.done}</span>
                 </div>
               </div>
+            )}
+
+            <h2 className="sectionTitle">{t.catAgent}</h2>
+            <p className="note">{t.installNote}</p>
+            <button
+              type="button"
+              className="primary accent"
+              disabled={!username || busy !== null}
+              onClick={() => void createPairing()}
+            >
+              {t.pairingCode}
+            </button>
+            {pairing && (
+              <pre dir="ltr">{`LINKO_PAIRING_CODE=${pairing} sh -c "$(curl -fsSL https://linko-testnet.vercel.app/agent/install.sh)"`}</pre>
+            )}
+            {myProviders.length > 0 && (
+              <ul className="jobList">
+                {myProviders.map((provider) => (
+                  <li key={String(provider.id)}>
+                    <strong dir="ltr">{String(provider.label)}</strong> —{" "}
+                    {provider.online ? "online" : "offline"} ·{" "}
+                    <span dir="ltr">
+                      {t.benchmarkScore}: {String(provider.cpu_score ?? t.unavailable)} ·{" "}
+                      {t.cachedAssets}: {String(provider.cached_assets)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             )}
             <button
               type="button"
