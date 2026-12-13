@@ -2,7 +2,13 @@
 
 import { NextResponse } from "next/server";
 import { isValidResultHash } from "@/lib/compute-logic";
-import { claimMicroJob, registerNode, submitResult } from "@/lib/compute-service";
+import {
+  claimMicroJob,
+  heartbeatNode,
+  registerNode,
+  stopNode,
+  submitResult,
+} from "@/lib/compute-service";
 import { autoPayout } from "@/lib/a2u";
 import { getPool } from "@/lib/db";
 import {
@@ -44,8 +50,17 @@ export async function POST(request: Request) {
       const payout = await autoPayout(db, user.uid);
       return NextResponse.json({ ok: true, node, payout });
     }
+    if (body.action === "heartbeat") {
+      // نبض دوري: به تعرف الشبكة أن العقدة متاحة فعلًا
+      const node = await heartbeatNode(db, user.uid);
+      return NextResponse.json({ ok: true, node });
+    }
+    if (body.action === "stop") {
+      const node = await stopNode(db, user.uid);
+      return NextResponse.json({ ok: true, node });
+    }
     if (body.action === "claim") {
-      await registerNode(db, user.uid, "worker");
+      await heartbeatNode(db, user.uid);
       const assignment = await claimMicroJob(db, user.uid);
       return NextResponse.json({ ok: true, assignment });
     }
