@@ -1,7 +1,7 @@
 // خدمة مشتركة لمصادقة الطلبات والتحقق من الدفعات وتسجيلها
 
 import type { Pool } from "pg";
-import { getServerConfig, JOB_PURPOSE, PHASE1_PURPOSE } from "./config";
+import { getServerConfig, JOB_PURPOSE, PHASE1_PURPOSE, RENTAL_PURPOSE } from "./config";
 import { recordPayment, recordPaymentEvent, upsertUser } from "./db";
 import {
   verifyPhase1Payment,
@@ -74,11 +74,33 @@ export async function loadVerifiedJobPayment(
   return payment;
 }
 
-// تحقق من دفع ناقص أيًا كان غرضه: اختبار مرحلة أولى أو مهمة حوسبة
+// جلب دفع جلسة كراء والتحقق منه مقابل سعرها ومعرفها والطالب
+export async function loadVerifiedRentalPayment(
+  paymentId: string,
+  expected: { rentalId: string; amount: number; userUid: string },
+): Promise<PiPaymentDto> {
+  const config = getServerConfig();
+  if (!config.piApiKey) throw new PiApiError(503, "server_not_configured");
+  const payment = await fetchPiPayment(config.piApiKey, paymentId);
+  const verification = verifyU2aPayment(payment, {
+    paymentId,
+    amount: expected.amount,
+    purpose: RENTAL_PURPOSE,
+    rentalId: expected.rentalId,
+    userUid: expected.userUid,
+  });
+  if (!verification.ok) {
+    if (verification.reason === "payment_cancelled") return payment;
+    throw new PiApiError(422, verification.reason);
+  }
+  return payment;
+}
+
+// تحقق من دفع ناقص أيًا كان غرضه: اختبار مرحلة أولى أو مهمة أو جلسة كراء
 export async function loadVerifiedAnyPayment(
   db: Pool,
   paymentId: string,
-): Promise<{ payment: PiPaymentDto; purpose: string; jobId: string | null }> {
+): Promise<{ payment: PiPaymentDto; purpose: string; jobId: string | null; rentalId: string | null }> {
   const config = getServerConfig();
   if (!config.piApiKey) throw new PiApiError(503, "server_not_configured");
   const payment = await fetchPiPayment(config.piApiKey, paymentId);
@@ -95,10 +117,25 @@ export async function loadVerifiedAnyPayment(
       amount: Number(job.rows[0].price),
       userUid: job.rows[0].requester_uid,
     });
-    return { payment: verified, purpose: JOB_PURPOSE, jobId };
+    return { payment: verified, purpose: JOB_PURPOSE, jobId, rentalId: null };
+  }
+  if (payment.metadata?.purpose === RENTAL_PURPOSE) {
+    const rentalId = payment.metadata?.rentalId;
+    if (typeof rentalId !== "string") throw new PiApiError(422, "rental_mismatch");
+    const rental = await db.query<{ total_price: string; requester_uid: string }>(
+      `select total_price, requester_uid from rental_sessions where id = $1`,
+      [rentalId],
+    );
+    if (rental.rows.length === 0) throw new PiApiError(422, "rental_not_found");
+    const verified = await loadVerifiedRentalPayment(paymentId, {
+      rentalId,
+      amount: Number(rental.rows[0].total_price),
+      userUid: rental.rows[0].requester_uid,
+    });
+    return { payment: verified, purpose: RENTAL_PURPOSE, jobId: null, rentalId };
   }
   const verified = await loadVerifiedPayment(paymentId);
-  return { payment: verified, purpose: PHASE1_PURPOSE, jobId: null };
+  return { payment: verified, purpose: PHASE1_PURPOSE, jobId: null, rentalId: null };
 }
 
 // حفظ الدفع وحدثه في قاعدة البيانات وإرجاع حالته المحلية

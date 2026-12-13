@@ -29,6 +29,46 @@ interface Job {
   created_at: string;
 }
 
+interface AvailableNode {
+  nodeId: string;
+  username: string | null;
+  label: string;
+  capabilities: {
+    cpuCores: number | null;
+    deviceMemoryGb: number | null;
+    connectionType: string | null;
+    downlinkMbps: number | null;
+    rttMs: number | null;
+    platform: string | null;
+    sessionUptimeSeconds: number;
+  };
+  performance: {
+    reputation: number;
+    tasksDone: number;
+    tasksFailed: number;
+    avgExecMs: number | null;
+    disconnects: number;
+  };
+  pricePerMinute: number;
+}
+
+interface Rental {
+  id: string;
+  status: string;
+  escrow_status: string;
+  duration_minutes: number;
+  price_per_minute: number;
+  total_price: number;
+  worker_amount: number;
+  refund_amount: number;
+  heartbeats: number;
+  verified_chunks: number;
+  ends_at: string | null;
+  role: string;
+  requester_username: string | null;
+  worker_username: string | null;
+}
+
 interface Profile {
   username: string | null;
   reputation: number;
@@ -42,7 +82,7 @@ interface Profile {
 const ui = {
   ar: {
     subtitle: "Decentralized AI Compute Mesh",
-    phase: "المرحلة 2: حوسبة موزعة موثقة ببصمات SHA-256 ومدفوعة بـ Pi",
+    phase: "المرحلة 3: كراء سيرفرات لامركزيًا بعقد حقيقية ودفع محجوز بـ Pi",
     outside: "افتح التطبيق داخل Pi Browser للمصادقة والدفع والعمل.",
     authenticate: "المصادقة عبر Pi",
     authenticating: "جارٍ المصادقة…",
@@ -94,10 +134,31 @@ const ui = {
     error: "حدث خطأ",
     price: "سعر المهمة",
     result: "النتيجة",
+    rental: "كراء",
+    catAvailable: "العقد المتاحة الآن بمواصفاتها الحقيقية",
+    catRent: "استئجار عقدة",
+    catMyRentals: "جلسات الكراء الخاصة بي",
+    duration: "المدة بالدقائق",
+    autoRent: "الشبكة تختار أفضل عقدة وتستأجرها",
+    rentThis: "استئجار هذه العقدة",
+    noNodes: "لا عقد متاحة الآن. افتح التطبيق من حساب آخر لتصبح عقدته متاحة أوتوماتيكيًا.",
+    noRentals: "لا جلسات كراء بعد.",
+    unavailable: "غير متاح",
+    cores: "أنوية",
+    memory: "ذاكرة GB",
+    connection: "الاتصال",
+    platform: "المنصة",
+    perMinute: "Pi/دقيقة",
+    escrowNote: "الدفع محجوز عند التطبيق ويُحرر للعامل بإثبات النبض أو يُسترد عند موت العقدة، أوتوماتيكيًا.",
+    rentalCreated: "بدأت جلسة الكراء والدفع محجوز؛ التحرير أو الاسترداد أوتوماتيكي.",
+    cancelRental: "إنهاء/إلغاء الجلسة",
+    rentalsActive: "جلسات كراء نشطة",
+    escrowHeld: "محجوز Pi",
+    mySpecs: "مواصفات عقدتي الحقيقية",
   },
   en: {
     subtitle: "Decentralized AI Compute Mesh",
-    phase: "Phase 2: verified distributed compute with SHA-256 fingerprints, paid in Pi",
+    phase: "Phase 3: decentralized server rental with real nodes and escrowed Pi payment",
     outside: "Open the app inside Pi Browser to authenticate, pay, and work.",
     authenticate: "Authenticate with Pi",
     authenticating: "Authenticating…",
@@ -149,6 +210,27 @@ const ui = {
     error: "Error",
     price: "Job price",
     result: "Result",
+    rental: "Rental",
+    catAvailable: "Available nodes now with real specs",
+    catRent: "Rent a node",
+    catMyRentals: "My rental sessions",
+    duration: "Duration in minutes",
+    autoRent: "Let the network pick and rent the best node",
+    rentThis: "Rent this node",
+    noNodes: "No nodes available now. Open the app from another account and its node becomes available automatically.",
+    noRentals: "No rental sessions yet.",
+    unavailable: "Unavailable",
+    cores: "cores",
+    memory: "GB RAM",
+    connection: "Connection",
+    platform: "Platform",
+    perMinute: "Pi/min",
+    escrowNote: "Payment is escrowed by the app and released on heartbeat proof or refunded if the node dies, automatically.",
+    rentalCreated: "Rental session started with escrowed payment; release or refund is automatic.",
+    cancelRental: "End/cancel session",
+    rentalsActive: "Active rentals",
+    escrowHeld: "Escrowed Pi",
+    mySpecs: "My node real specs",
   },
 } as const;
 
@@ -176,7 +258,7 @@ async function api(
 export default function LinkoApp() {
   const [language, setLanguage] = useState<Language>("ar");
   const t = ui[language];
-  const [tab, setTab] = useState<"network" | "requester" | "worker">("network");
+  const [tab, setTab] = useState<"network" | "requester" | "worker" | "rental">("network");
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const inPiBrowser = useSyncExternalStore<boolean | null>(
     () => () => undefined,
@@ -196,6 +278,10 @@ export default function LinkoApp() {
   const [text, setText] = useState("");
   const [imageDataUrl, setImageDataUrl] = useState("");
   const [targetWidth, setTargetWidth] = useState(256);
+  const [availableNodes, setAvailableNodes] = useState<AvailableNode[]>([]);
+  const [rentals, setRentals] = useState<Rental[]>([]);
+  const [rentalDuration, setRentalDuration] = useState(15);
+  const [mySpecs, setMySpecs] = useState<Record<string, unknown> | null>(null);
   const [working, setWorking] = useState(false);
   const [workerState, setWorkerState] = useState<"idle" | "waiting" | "busy">("idle");
   const tokenRef = useRef<string | null>(null);
@@ -241,6 +327,15 @@ export default function LinkoApp() {
         setJobs(jobsData.jobs as Job[]);
         setProfile(me.profile as Profile);
         setJobPrice(me.jobPrice as number);
+        try {
+          const rentalData = await api("/api/rentals", tokenRef.current);
+          setAvailableNodes(rentalData.availableNodes as AvailableNode[]);
+          setRentals(rentalData.rentals as Rental[]);
+        } catch {
+          // قبل ترحيل المرحلة الثالثة تبقى قائمة الكراء فارغة بصدق
+          setAvailableNodes([]);
+          setRentals([]);
+        }
       } catch {
         // تبقى القيم السابقة حتى ينجح التحديث التالي
       }
@@ -357,6 +452,26 @@ export default function LinkoApp() {
     }
   }
 
+  // مواصفات حقيقية من متصفح هذا الجهاز؛ ما لا يتوفر يبقى غير متاح بصدق
+  const collectCapabilities = useCallback(() => {
+    const nav = navigator as Navigator & {
+      deviceMemory?: number;
+      connection?: { effectiveType?: string; downlink?: number; rtt?: number };
+      userAgentData?: { platform?: string };
+    };
+    const caps = {
+      cpuCores: nav.hardwareConcurrency ?? null,
+      deviceMemoryGb: nav.deviceMemory ?? null,
+      connectionType: nav.connection?.effectiveType ?? null,
+      downlinkMbps: nav.connection?.downlink ?? null,
+      rttMs: nav.connection?.rtt ?? null,
+      platform: nav.userAgentData?.platform ?? nav.platform ?? null,
+      sessionUptimeSeconds: Math.floor(performance.now() / 1000),
+    };
+    setMySpecs(caps);
+    return caps;
+  }, []);
+
   // حلقة العامل: استلام قطعة وتنفيذها في Web Worker وتسليم بصمتها
   const workerLoop = useCallback(async () => {
     while (workingRef.current && tokenRef.current) {
@@ -393,6 +508,7 @@ export default function LinkoApp() {
       await api("/api/worker", tokenRef.current, {
         action: "register",
         label: "pi-browser-node",
+        capabilities: collectCapabilities(),
       });
       workingRef.current = true;
       setWorking(true);
@@ -400,7 +516,7 @@ export default function LinkoApp() {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "register_failed");
     }
-  }, [workerLoop]);
+  }, [workerLoop, collectCapabilities]);
 
   // العقدة تبدأ أوتوماتيكيًا بعد المصادقة؛ الإيقاف اختياري فقط
   useEffect(() => {
@@ -416,7 +532,10 @@ export default function LinkoApp() {
     if (!working) return;
     const beat = () => {
       if (tokenRef.current) {
-        void api("/api/worker", tokenRef.current, { action: "heartbeat" }).catch(
+        void api("/api/worker", tokenRef.current, {
+          action: "heartbeat",
+          capabilities: collectCapabilities(),
+        }).catch(
           () => undefined,
         );
       }
@@ -424,7 +543,7 @@ export default function LinkoApp() {
     beat();
     const timer = window.setInterval(beat, 10_000);
     return () => window.clearInterval(timer);
-  }, [working]);
+  }, [working, collectCapabilities]);
 
   async function toggleWorker() {
     if (working) {
@@ -440,6 +559,73 @@ export default function LinkoApp() {
     }
     setError(null);
     await startWorker();
+  }
+
+  // استئجار عقدة مختارة أو أفضل عقدة تختارها الشبكة، بدفع U2A محجوز
+  async function createRental(nodeId?: string) {
+    if (!window.Pi || !tokenRef.current) return;
+    setBusy("rental");
+    setError(null);
+    setMessage(null);
+    try {
+      const created = await api("/api/rentals", tokenRef.current, {
+        nodeId: nodeId ?? null,
+        durationMinutes: rentalDuration,
+      });
+      const rentalId = created.rentalId as string;
+      const totalPrice = created.totalPrice as number;
+      const purpose = created.purpose as string;
+      const token = tokenRef.current;
+      window.Pi.createPayment(
+        {
+          amount: totalPrice,
+          memo: "linko node rental escrow",
+          metadata: { purpose, rentalId },
+        },
+        {
+          onReadyForServerApproval: (paymentId) => {
+            void api(`/api/rentals/${rentalId}/pay`, token, {
+              action: "approve",
+              paymentId,
+            }).catch((e: Error) => setError(e.message));
+          },
+          onReadyForServerCompletion: (paymentId, txid) => {
+            void api(`/api/rentals/${rentalId}/pay`, token, {
+              action: "complete",
+              paymentId,
+              txid,
+            })
+              .then(() => {
+                setMessage(ui[language].rentalCreated);
+                setBusy(null);
+                void refresh();
+              })
+              .catch((e: Error) => {
+                setError(e.message);
+                setBusy(null);
+              });
+          },
+          onCancel: () => setBusy(null),
+          onError: (paymentError) => {
+            setError(paymentError.message || "payment_error");
+            setBusy(null);
+          },
+        },
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "rental_failed");
+      setBusy(null);
+    }
+  }
+
+  async function cancelRental(rentalId: string) {
+    if (!tokenRef.current) return;
+    try {
+      await api("/api/rentals", tokenRef.current, { action: "cancel", rentalId });
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "rental_cancel_failed");
+    }
   }
 
   async function payout() {
@@ -484,6 +670,8 @@ export default function LinkoApp() {
     [t.users, stats?.users_total ?? null],
     [t.paidOut, stats?.paid_out ?? null],
     [t.pending, stats?.pending_total ?? null],
+    [t.rentalsActive, stats?.rentals_active ?? null],
+    [t.escrowHeld, stats?.escrow_held ?? null],
   ];
 
   return (
@@ -534,6 +722,7 @@ export default function LinkoApp() {
               ["network", t.network],
               ["requester", t.requester],
               ["worker", t.worker],
+              ["rental", t.rental],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -638,6 +827,110 @@ export default function LinkoApp() {
           </div>
         )}
 
+        {tab === "rental" && (
+          <div className="panel">
+            <h2 className="sectionTitle">{t.catRent}</h2>
+            <p className="note">{t.escrowNote}</p>
+            <div className="chips" role="radiogroup" aria-label={t.duration}>
+              {[5, 15, 30, 60].map((minutes) => (
+                <button
+                  key={minutes}
+                  type="button"
+                  role="radio"
+                  aria-checked={rentalDuration === minutes}
+                  className={rentalDuration === minutes ? "chip active" : "chip"}
+                  onClick={() => setRentalDuration(minutes)}
+                >
+                  <span dir="ltr">{minutes}</span> {t.duration}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="primary accent"
+              disabled={!username || busy !== null || availableNodes.length === 0}
+              onClick={() => void createRental()}
+            >
+              {t.autoRent}
+            </button>
+            <h2 className="sectionTitle">{t.catAvailable}</h2>
+            {availableNodes.length === 0 ? (
+              <p className="note">{t.noNodes}</p>
+            ) : (
+              <ul className="jobList">
+                {availableNodes.map((node) => (
+                  <li key={node.nodeId}>
+                    <strong dir="ltr">
+                      @{node.username ?? node.label}
+                    </strong>{" "}
+                    — <span dir="ltr">{node.pricePerMinute} {t.perMinute}</span>
+                    <br />
+                    <span dir="ltr">
+                      {node.capabilities.cpuCores ?? t.unavailable} {t.cores} ·{" "}
+                      {node.capabilities.deviceMemoryGb ?? t.unavailable} {t.memory} ·{" "}
+                      {t.connection}: {node.capabilities.connectionType ?? t.unavailable}
+                      {node.capabilities.downlinkMbps !== null &&
+                        ` ${node.capabilities.downlinkMbps} Mbps`}
+                      {" · "}
+                      {t.platform}: {node.capabilities.platform ?? t.unavailable}
+                    </span>
+                    <br />
+                    {t.reputation}: <span dir="ltr">{node.performance.reputation}</span>
+                    {" · "}
+                    {t.done}: <span dir="ltr">{node.performance.tasksDone}</span>
+                    <br />
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={!username || busy !== null}
+                      onClick={() => void createRental(node.nodeId)}
+                    >
+                      {t.rentThis} —{" "}
+                      <span dir="ltr">
+                        {(node.pricePerMinute * rentalDuration).toFixed(4)} Pi
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <h2 className="sectionTitle">{t.catMyRentals}</h2>
+            {rentals.length === 0 ? (
+              <p className="note">{t.noRentals}</p>
+            ) : (
+              <ul className="jobList">
+                {rentals.map((rental) => (
+                  <li key={rental.id}>
+                    <span dir="ltr">
+                      @{rental.worker_username ?? "?"} · {rental.status} ·{" "}
+                      {rental.escrow_status}
+                    </span>
+                    <br />
+                    <span dir="ltr">
+                      {rental.duration_minutes} min · {rental.total_price} Pi · ♥{" "}
+                      {rental.heartbeats} · ✓ {rental.verified_chunks}
+                    </span>
+                    {(rental.status === "active" ||
+                      rental.status === "pending_payment") &&
+                      rental.role === "requester" && (
+                        <>
+                          <br />
+                          <button
+                            type="button"
+                            className="primary"
+                            onClick={() => void cancelRental(rental.id)}
+                          >
+                            {t.cancelRental}
+                          </button>
+                        </>
+                      )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         {tab === "worker" && (
           <div className="panel">
             <h2 className="sectionTitle">{t.catNode}</h2>
@@ -651,6 +944,12 @@ export default function LinkoApp() {
                 : workerState === "waiting"
                   ? t.workerWaiting
                   : t.workerIdle}
+            </p>
+            <h2 className="sectionTitle">{t.mySpecs}</h2>
+            <p dir="ltr">
+              {mySpecs
+                ? `${mySpecs.cpuCores ?? t.unavailable} ${t.cores} · ${mySpecs.deviceMemoryGb ?? t.unavailable} ${t.memory} · ${mySpecs.connectionType ?? t.unavailable} · ${mySpecs.platform ?? t.unavailable}`
+                : t.unavailable}
             </p>
             <h2 className="sectionTitle">{t.catEarnings}</h2>
             {profile && (

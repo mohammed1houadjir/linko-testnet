@@ -16,6 +16,7 @@ import {
   piErrorStatus,
 } from "@/lib/payment-service";
 import { cancelPiPayment, completePiPayment } from "@/lib/pi-server";
+import { activateRental } from "@/lib/rental-service";
 import { isValidPaymentId, isValidTxid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -38,7 +39,7 @@ export async function POST(request: Request) {
   if (!db || !apiKey) return errorResponse(503, "server_not_configured");
   try {
     // لا رمز وصول بعد في هذه المرحلة، فيُتحقق من الدفع نفسه عبر Platform API
-    let { payment, purpose, jobId } = await loadVerifiedAnyPayment(db, body.paymentId);
+    let { payment, purpose, jobId, rentalId } = await loadVerifiedAnyPayment(db, body.paymentId);
     if (payment.status?.developer_completed) {
       const status = await persistPayment(db, payment, "incomplete_already_completed", purpose);
       return NextResponse.json({ ok: true, paymentId: payment.identifier, status });
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
     }
     if (txid) {
       await completePiPayment(apiKey, body.paymentId, txid);
-      ({ payment, purpose, jobId } = await loadVerifiedAnyPayment(db, body.paymentId));
+      ({ payment, purpose, jobId, rentalId } = await loadVerifiedAnyPayment(db, body.paymentId));
       const status = await persistPayment(db, payment, "incomplete_completed", purpose);
       if (jobId) {
         await db.query(
@@ -62,10 +63,13 @@ export async function POST(request: Request) {
           [jobId, body.paymentId],
         );
       }
+      if (rentalId) {
+        await activateRental(db, rentalId, body.paymentId);
+      }
       return NextResponse.json({ ok: true, paymentId: payment.identifier, status, txid });
     }
     await cancelPiPayment(apiKey, body.paymentId);
-    ({ payment, purpose, jobId } = await loadVerifiedAnyPayment(db, body.paymentId));
+    ({ payment, purpose, jobId, rentalId } = await loadVerifiedAnyPayment(db, body.paymentId));
     const status = await persistPayment(db, payment, "incomplete_cancelled_by_server", purpose);
     return NextResponse.json({ ok: true, paymentId: payment.identifier, status });
   } catch (error) {

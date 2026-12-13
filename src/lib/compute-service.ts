@@ -8,6 +8,10 @@ import {
   workerReward,
   type MicroPayload,
 } from "./compute-logic";
+import {
+  sanitizeCapabilities,
+  type NodeCapabilities,
+} from "./rental-logic";
 
 export const LEASE_SECONDS = 180;
 
@@ -88,25 +92,68 @@ export async function listJobs(db: Pool, requesterUid: string) {
   return rows.rows.map((row) => ({ ...row, price: Number(row.price) }));
 }
 
-// تسجيل عقدة عامل أو تحديث نبضها
-export async function registerNode(db: Pool, piUid: string, label: string) {
+// حفظ قدرات حقيقية معلنة من متصفح العقدة؛ قبل ترحيل المرحلة الثالثة يُتجاهل بصمت
+async function saveCapabilities(
+  db: Pool,
+  piUid: string,
+  capabilitiesInput: unknown,
+): Promise<NodeCapabilities> {
+  const caps = sanitizeCapabilities(capabilitiesInput);
+  await db
+    .query(
+      `update nodes set cpu_cores = $2, device_memory_gb = $3, connection_type = $4,
+         downlink_mbps = $5, rtt_ms = $6, platform = $7,
+         capabilities = $8::jsonb, capabilities_updated_at = now(),
+         session_uptime_seconds = $9
+       where pi_uid = $1`,
+      [
+        piUid,
+        caps.cpuCores,
+        caps.deviceMemoryGb,
+        caps.connectionType,
+        caps.downlinkMbps,
+        caps.rttMs,
+        caps.platform,
+        JSON.stringify(caps),
+        caps.sessionUptimeSeconds,
+      ],
+    )
+    .catch(() => undefined);
+  return caps;
+}
+
+// تسجيل عقدة عامل مع مواصفاتها الحقيقية أو تحديث نبضها
+export async function registerNode(
+  db: Pool,
+  piUid: string,
+  label: string,
+  capabilitiesInput?: unknown,
+) {
   const row = await db.query(
     `insert into nodes (pi_uid, label) values ($1, $2)
      on conflict (pi_uid) do update set label = excluded.label, status = 'online', last_seen_at = now()
      returning id, label, status, tasks_done, tasks_failed`,
     [piUid, label.slice(0, 60) || "worker"],
   );
-  return row.rows[0];
+  const capabilities = await saveCapabilities(db, piUid, capabilitiesInput);
+  return { ...row.rows[0], capabilities };
 }
 
-// نبض عقدة: الشبكة تعرف توفرها من آخر نبض فقط
-export async function heartbeatNode(db: Pool, piUid: string) {
+// نبض عقدة: الشبكة تعرف توفرها من آخر نبض فقط، مع تحديث قدراتها الحية
+export async function heartbeatNode(
+  db: Pool,
+  piUid: string,
+  capabilitiesInput?: unknown,
+) {
   const row = await db.query(
     `insert into nodes (pi_uid, label) values ($1, 'worker')
      on conflict (pi_uid) do update set status = 'online', last_seen_at = now()
      returning id, status, last_seen_at`,
     [piUid],
   );
+  if (capabilitiesInput !== undefined) {
+    await saveCapabilities(db, piUid, capabilitiesInput);
+  }
   return row.rows[0];
 }
 
@@ -439,9 +486,30 @@ export async function networkStats(db: Pool) {
     );
     await client.query("commit");
     const row = stats.rows[0];
-    return Object.fromEntries(
+    const base = Object.fromEntries(
       Object.entries(row).map(([key, value]) => [key, Number(value)]),
     );
+    // إحصاءات الكراء الحية؛ قبل ترحيل المرحلة الثالثة تبقى صفرًا صادقًا
+    try {
+      const rentals = await db.query<Record<string, string>>(
+        `select
+           (select count(*) from rental_sessions where status = 'active')::text as rentals_active,
+           (select count(*) from rental_sessions where status = 'completed')::text as rentals_completed,
+           (select coalesce(sum(total_price), 0) from rental_sessions
+             where escrow_status = 'held')::text as escrow_held`,
+      );
+      return {
+        ...base,
+        ...Object.fromEntries(
+          Object.entries(rentals.rows[0]).map(([key, value]) => [
+            key,
+            Number(value),
+          ]),
+        ),
+      };
+    } catch {
+      return { ...base, rentals_active: 0, rentals_completed: 0, escrow_held: 0 };
+    }
   } catch (error) {
     await client.query("rollback");
     throw error;

@@ -41,6 +41,7 @@ export function verifyU2aPayment(
     purpose: string;
     userUid?: string;
     jobId?: string;
+    rentalId?: string;
   },
 ): PaymentVerification {
   if (payment.identifier !== expected.paymentId) {
@@ -60,6 +61,9 @@ export function verifyU2aPayment(
   }
   if (expected.jobId && payment.metadata?.jobId !== expected.jobId) {
     return { ok: false, reason: "job_mismatch" };
+  }
+  if (expected.rentalId && payment.metadata?.rentalId !== expected.rentalId) {
+    return { ok: false, reason: "rental_mismatch" };
   }
   if (payment.status?.cancelled || payment.status?.user_cancelled) {
     return { ok: false, reason: "payment_cancelled" };

@@ -10,6 +10,7 @@ import {
   submitResult,
 } from "@/lib/compute-service";
 import { autoPayout } from "@/lib/a2u";
+import { rentalHeartbeat, settleRentals } from "@/lib/rental-service";
 import { getPool } from "@/lib/db";
 import {
   enforceRateLimit,
@@ -45,14 +46,17 @@ export async function POST(request: Request) {
     const user = await authenticateRequest(request, db);
     if (body.action === "register") {
       const label = typeof body.label === "string" ? body.label : "worker";
-      const node = await registerNode(db, user.uid, label);
+      const node = await registerNode(db, user.uid, label, body.capabilities);
       // صرف أوتوماتيكي لأي مستحقات سابقة بلغت الحد الأدنى عند بدء العقدة
       const payout = await autoPayout(db, user.uid);
       return NextResponse.json({ ok: true, node, payout });
     }
     if (body.action === "heartbeat") {
       // نبض دوري: به تعرف الشبكة أن العقدة متاحة فعلًا
-      const node = await heartbeatNode(db, user.uid);
+      const node = await heartbeatNode(db, user.uid, body.capabilities);
+      // نبض الجلسة إثبات تنفيذ، والتسوية أوتوماتيكية عند الانتهاء أو الموت
+      await rentalHeartbeat(db, user.uid);
+      await settleRentals(db).catch(() => undefined);
       return NextResponse.json({ ok: true, node });
     }
     if (body.action === "stop") {
@@ -60,7 +64,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, node });
     }
     if (body.action === "claim") {
-      await heartbeatNode(db, user.uid);
+      await heartbeatNode(db, user.uid, body.capabilities);
       const assignment = await claimMicroJob(db, user.uid);
       return NextResponse.json({ ok: true, assignment });
     }

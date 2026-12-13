@@ -2,6 +2,7 @@
 
 export const PHASE1_PURPOSE = "linko_phase1_test_payment";
 export const JOB_PURPOSE = "linko_job_payment";
+export const RENTAL_PURPOSE = "linko_rental_payment";
 
 // تحويل قيمة منطقية من متغيرات البيئة مع قيمة افتراضية آمنة
 export function parseBooleanEnv(
